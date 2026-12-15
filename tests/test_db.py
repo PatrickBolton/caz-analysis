@@ -48,6 +48,12 @@ def grid_sites() -> pd.DataFrame:
         {"network": "AURN", "site_id": "DUP", "latitude": bath.y, "longitude": bath.x},
         {"network": "SAQN", "site_id": "DUPCOPY", "latitude": bath.y + 0.000045,
          "longitude": bath.x},
+        # Another instrument in two networks, ~110 m north: the kept record (AQE)
+        # is short, the copy (LMAM) long, so the copy is the primary record.
+        {"network": "AQE", "site_id": "SHORT", "latitude": bath.y + 0.001,
+         "longitude": bath.x},
+        {"network": "LMAM", "site_id": "LONG", "latitude": bath.y + 0.001 + 0.000045,
+         "longitude": bath.x},
     ]  # fmt: skip
     df = pd.DataFrame(rows).assign(
         site_name="test site",
@@ -95,8 +101,8 @@ def test_all_rows_are_loaded(engine: Engine) -> None:
     assert scalar(engine, "SELECT count(*) FROM ref.zone_boundaries") == 11
     assert scalar(engine, "SELECT count(*) FROM ref.zones WHERE include") == 9
     assert scalar(engine, "SELECT count(*) FROM ref.replication_sites") == 32
-    assert scalar(engine, "SELECT count(*) FROM aq.sites") == 11 * 81 + 2
-    assert scalar(engine, "SELECT count(*) FROM aq.site_parameters") == 11 * 81 + 2
+    assert scalar(engine, "SELECT count(*) FROM aq.sites") == 11 * 81 + 4
+    assert scalar(engine, "SELECT count(*) FROM aq.site_parameters") == 11 * 81 + 4
 
 
 def test_values_survive_the_round_trip(engine: Engine) -> None:
@@ -144,7 +150,7 @@ def test_failed_build_leaves_the_previous_database(engine: Engine, monkeypatch) 
     monkeypatch.setattr(database, "run_sql_files", broken_views)
     with pytest.raises(sqlalchemy.exc.ProgrammingError):
         database.build_database(engine, grid_sites().head(3))
-    assert scalar(engine, "SELECT count(*) FROM aq.sites") == 11 * 81 + 2
+    assert scalar(engine, "SELECT count(*) FROM aq.sites") == 11 * 81 + 4
     assert scalar(engine, "SELECT count(*) FROM aq.site_zone_location") > 0
 
 
@@ -166,7 +172,7 @@ def test_view_labels_agree_with_python(engine: Engine) -> None:
             label, d = locate(site.lat, site.lon, zone)
             near_threshold = any(abs(d - t) < 0.005 * t for t in (EDGE_M, VIEW_LIMIT_M))
             key = (site.network, site.site_id, zone_id)
-            if near_threshold or site.site_id == "DUPCOPY":
+            if near_threshold or site.site_id in ("DUPCOPY", "LONG"):  # copies
                 continue
             if d > VIEW_LIMIT_M:
                 assert key not in view.index, key
@@ -300,7 +306,7 @@ def test_cleaning_rules_and_pooling(engine: Engine) -> None:
     assert pd.isna(weekly.loc["2021-03-08", "no2"])
     summary = database.panel_summary(engine)
     assert summary["removed_below_minus_5"] == 1
-    assert summary["no2_hours_from_copies"] == 6
+    assert summary["no2_hours_from_secondary"] == 6
 
 
 def test_area_panel_averages_instruments_by_location(engine: Engine) -> None:
@@ -323,3 +329,51 @@ def test_build_gives_up_when_another_session_holds_the_tables(engine, monkeypatc
         with pytest.raises(database.DatabaseBusyError, match="another session"):
             database.build_database(engine, grid_sites())
         other.rollback()
+
+
+def test_hourly_agreement_measures_overlap_of_candidate_copies(engine: Engine) -> None:
+    rng = np.random.default_rng(0)
+    base = hourly_frame(200, year=2020)
+    base["no2"] = rng.normal(30, 10, len(base))
+    copy = base.assign(no2=base["no2"] + rng.normal(0, 0.5, len(base)))  # same instrument
+    other = base.assign(no2=rng.normal(30, 10, len(base)))  # unrelated
+    hourly.load_site_year(engine, "AQE", "AGR1", 2020, base, "https://x")
+    hourly.load_site_year(engine, "LMAM", "AGR2", 2020, copy, "https://x")
+    hourly.load_site_year(engine, "LMAM", "AGR3", 2020, other, "https://x")
+    candidates = pd.DataFrame(
+        {"network_a": ["AQE", "AQE", "AQE"], "site_id_a": ["AGR1", "AGR1", "AGR1"],
+         "network_b": ["LMAM", "LMAM", "LMAM"], "site_id_b": ["AGR2", "AGR3", "NONE"]}
+    )  # fmt: skip
+    got = database.hourly_agreement(engine, candidates).set_index("site_id_b")
+    assert got.loc["AGR2", "n_hours"] == 200 and got.loc["AGR2", "r"] > 0.99
+    assert abs(got.loc["AGR3", "r"]) < 0.3
+    assert "NONE" not in got.index  # no overlap: no row, so judged by name
+
+
+def test_the_record_with_most_hours_is_primary(engine: Engine) -> None:
+    """SHORT (AQE, the kept record) has 1 and 4 June 2022 at 50; its copy LONG (LMAM)
+    has 1-3 June at 40. LONG has more hours, so it is primary: 1 June is 40, not 50
+    (no switching between networks' processing); 4 June comes from SHORT (a gap fill)."""
+
+    def days(numbers: tuple[int, ...], no2: float) -> pd.DataFrame:
+        hours = dict.fromkeys(range(24), no2)
+        return pd.concat([day_hours(f"2022-06-0{d}", hours) for d in numbers], ignore_index=True)
+
+    short, long = days((1, 4), 50.0), days((1, 2, 3), 40.0)
+    hourly.load_site_year(engine, "AQE", "SHORT", 2022, short, "https://x")
+    hourly.load_site_year(engine, "LMAM", "LONG", 2022, long, "https://x")
+    database.refresh_panels(engine)
+    with engine.connect() as conn:
+        daily = pd.read_sql(
+            "SELECT site_id, day::text, no2 FROM panel.site_daily "
+            "WHERE site_id IN ('SHORT', 'LONG')",
+            conn,
+        )
+        secondary = conn.execute(text(
+            "SELECT count(*) FROM panel.hourly_clean WHERE site_id = 'SHORT' AND no2_from_secondary"
+        )).scalar_one()  # fmt: skip
+    assert set(daily["site_id"]) == {"SHORT"}  # pooled under the kept record's id
+    assert daily.set_index("day")["no2"].to_dict() == {
+        "2022-06-01": 40.0, "2022-06-02": 40.0, "2022-06-03": 40.0, "2022-06-04": 50.0,
+    }  # fmt: skip
+    assert secondary == 24  # 4 June

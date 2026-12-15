@@ -154,6 +154,83 @@ def test_nearby_sites_in_the_same_network_are_not_merged() -> None:
     assert len(kept) == 2  # co-located instruments in one network are separate series
 
 
+M_LAT = 1 / 111_195  # ~1 m of latitude, in degrees
+
+
+def copies_20m_apart(name_b: str = "Pilgrim Street") -> pd.DataFrame:
+    """An AQE and an LMAM site 20 m apart (too far for the 10 m rule alone)."""
+    lat, lon = 54.97, -1.61
+    return f.no2_sites(
+        make_metadata(
+            [
+                {"network": "AQE", "site_id": "NCA05", "site_name": "Pilgrim Street",
+                 "latitude": lat, "longitude": lon},
+                {"network": "LMAM", "site_id": "NCA5", "site_name": name_b,
+                 "latitude": lat + 20 * M_LAT, "longitude": lon},
+            ]
+        )
+    )  # fmt: skip
+
+
+def canon_of(mapping: pd.DataFrame, site_id: str) -> str:
+    return mapping.set_index("site_id").loc[site_id, "canon_site_id"]
+
+
+def agreement(r: float, n_hours: int = 5000) -> pd.DataFrame:
+    return pd.DataFrame([{"network_a": "LMAM", "site_id_a": "NCA5", "network_b": "AQE",
+                          "site_id_b": "NCA05", "n_hours": n_hours, "r": r}])  # fmt: skip
+
+
+def test_normalise_name_ignores_case_and_punctuation() -> None:
+    assert f.normalise_name("Leicester - St Matthews Way") == "leicester st matthews way"
+    assert f.normalise_name("Calne, New Road 2") != f.normalise_name("Calne New Road")
+
+
+def test_candidates_are_pairs_in_different_networks_between_10_and_50_m() -> None:
+    sites = copies_20m_apart()
+    c = f.candidate_duplicates(sites)
+    assert len(c) == 1
+    assert 0.019 < c["distance_km"].iloc[0] < 0.021
+    assert bool(c["same_name"].iloc[0])
+    far = sites.assign(latitude=sites["latitude"] + [0, 40 * M_LAT])  # 60 m apart
+    assert f.candidate_duplicates(far).empty
+    same_network = sites.assign(network="AQE")
+    assert f.candidate_duplicates(same_network).empty
+
+
+def test_same_name_without_data_is_one_instrument() -> None:
+    mapping = f.duplicate_mapping(copies_20m_apart(), ["AQE", "LMAM"])
+    assert canon_of(mapping, "NCA5") == "NCA05"
+
+
+def test_different_name_without_data_stays_separate() -> None:
+    mapping = f.duplicate_mapping(copies_20m_apart("Watford Town Hall"), ["AQE", "LMAM"])
+    assert canon_of(mapping, "NCA5") == "NCA5"
+
+
+@pytest.mark.parametrize(
+    ("name_b", "r", "merged"),
+    [
+        ("Pilgrim Street", 0.999, True),
+        ("Pilgrim Street", 0.90, False),  # data overrule a matching name
+        ("Pilgrim St (LMAM)", 0.999, True),  # data overrule a differing name
+    ],
+)
+def test_overlapping_data_decide_when_available(name_b: str, r: float, merged: bool) -> None:
+    sites = copies_20m_apart(name_b)
+    judged = f.judge_candidates(f.candidate_duplicates(sites), agreement(r))
+    assert judged["evidence"].tolist() == ["data"]
+    mapping = f.duplicate_mapping(sites, ["AQE", "LMAM"], judged)
+    assert (canon_of(mapping, "NCA5") == "NCA05") is merged
+
+
+def test_too_little_overlap_falls_back_to_the_name() -> None:
+    sites = copies_20m_apart()
+    judged = f.judge_candidates(f.candidate_duplicates(sites), agreement(0.5, n_hours=100))
+    assert judged["evidence"].tolist() == ["name"]
+    assert bool(judged["same_instrument"].iloc[0])
+
+
 def bath_like_sites(new_start: str) -> pd.DataFrame:
     """An old roadside site closing mid-2019 and a new one ~65 m away."""
     ts = pd.Timestamp

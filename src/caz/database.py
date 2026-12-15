@@ -14,10 +14,11 @@ from pathlib import Path
 import pandas as pd
 import psycopg.errors
 import sqlalchemy.exc
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, text
 
+from caz.feasibility import candidate_duplicates, judge_candidates
 from caz.reference import REFERENCE_DIR, REPO_ROOT, insert_reference, read_reference
-from caz.sites import insert_sites, site_tables
+from caz.sites import insert_sites, site_list, site_tables
 
 SQL_DIR = REPO_ROOT / "sql"
 # Dropping a schema waits until no other session is reading its tables (e.g. a
@@ -68,7 +69,9 @@ def build_database(
     Returns the number of rows inserted per table.
     """
     reference = read_reference(reference_dir)  # validate everything first
-    sites, parameters = site_tables(metadata)
+    candidates = candidate_duplicates(site_list(metadata))
+    judged = judge_candidates(candidates, hourly_agreement(engine, candidates))
+    sites, parameters = site_tables(metadata, judged)
     try:
         with engine.begin() as conn:
             _limit_lock_waits(conn)
@@ -81,7 +84,44 @@ def build_database(
             raise _busy_message(e) from e
         raise
     counts = {name: len(table) for name, table in reference.items()}
-    return counts | {"sites": len(sites), "site_parameters": len(parameters)}
+    copies = judged[judged["same_instrument"]]["evidence"].value_counts()
+    return counts | {
+        "sites": len(sites),
+        "site_parameters": len(parameters),
+        "near_copies_by_data": int(copies.get("data", 0)),
+        "near_copies_by_name": int(copies.get("name", 0)),
+        "near_pairs_kept_apart": int((~judged["same_instrument"]).sum()),
+    }
+
+
+AGREEMENT = text("""
+    WITH pairs AS (
+        SELECT * FROM unnest(CAST(:network_a AS text[]), CAST(:site_id_a AS text[]),
+                             CAST(:network_b AS text[]), CAST(:site_id_b AS text[]))
+            AS p(network_a, site_id_a, network_b, site_id_b)
+    )
+    SELECT p.network_a, p.site_id_a, p.network_b, p.site_id_b,
+           count(*) AS n_hours, corr(a.no2, b.no2) AS r
+    FROM pairs p
+    JOIN obs.hourly a ON (a.network, a.site_id) = (p.network_a, p.site_id_a)
+    JOIN obs.hourly b ON (b.network, b.site_id, b.measured_at)
+                       = (p.network_b, p.site_id_b, a.measured_at)
+    WHERE a.no2 IS NOT NULL AND b.no2 IS NOT NULL
+    GROUP BY 1, 2, 3, 4
+""")
+
+
+def hourly_agreement(engine: Engine, candidates: pd.DataFrame) -> pd.DataFrame | None:
+    """Overlapping hourly NO2 (hours, correlation) of each candidate pair of copies.
+
+    None if there is no hourly data yet (first build): copies are then judged by name.
+    """
+    with engine.connect() as conn:
+        if conn.execute(text("SELECT to_regclass('obs.hourly')")).scalar() is None:
+            return None
+        params = {c: candidates[c].tolist() for c in
+                  ["network_a", "site_id_a", "network_b", "site_id_b"]}  # fmt: skip
+        return pd.read_sql(AGREEMENT, conn, params=params)
 
 
 # Materialized panels, in dependency order (sql/views/04_panels.sql)
@@ -94,8 +134,8 @@ PANEL_SUMMARY = """
             AS no2_hours_clean,
         (SELECT count(*) FILTER (WHERE no2_removed) FROM panel.hourly_clean)
             AS removed_below_minus_5,
-        (SELECT count(*) FILTER (WHERE only_in_copy AND no2 IS NOT NULL)
-         FROM panel.hourly_clean) AS no2_hours_from_copies,
+        (SELECT count(*) FILTER (WHERE no2_from_secondary AND no2 IS NOT NULL)
+         FROM panel.hourly_clean) AS no2_hours_from_secondary,
         (SELECT count(*) FROM panel.site_daily) AS days,
         (SELECT count(*) FROM panel.site_daily WHERE no2 IS NULL) AS days_under_18_hours,
         (SELECT count(*) FROM panel.site_weekly) AS weeks,

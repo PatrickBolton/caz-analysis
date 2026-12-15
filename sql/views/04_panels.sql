@@ -13,33 +13,52 @@ DROP SCHEMA IF EXISTS panel CASCADE;
 CREATE SCHEMA panel;
 
 -- One row per instrument and hour. An instrument listed in two networks is one
--- instrument: each value comes from the kept record if it has it, otherwise from
--- a copy. (Where both have a value they are identical: checked 2026-11-19.)
+-- instrument (aq.sites.canon_*). Its values come from one primary record, the one
+-- with the most NO2 hours (ties: the kept record), and other copies only fill the
+-- primary's gaps. This keeps each series on one network's processing: copies matched
+-- within 10 m are identical, but the two matched at 17-22 m by their data differ
+-- slightly (mean -0.2 and +0.6 ug/m3, r >= 0.998; NCA05/NCA5, LC004/LC4, 2026-12-15),
+-- so switching between them would put small steps into the series.
 CREATE VIEW panel.hourly_clean AS
-WITH records AS (
-    SELECT s.canon_network AS network, s.canon_site_id AS site_id, h.measured_at,
-           h.no2, h.pm25, h.ws, h.wd, h.air_temp,
-           (s.network, s.site_id) <> (s.canon_network, s.canon_site_id) AS is_copy
+WITH record_hours AS (
+    SELECT network, site_id, count(no2) AS no2_hours
+    FROM obs.hourly
+    GROUP BY network, site_id
+),
+priority AS (
+    SELECT s.network, s.site_id, s.canon_network, s.canon_site_id,
+           row_number() OVER (
+               PARTITION BY s.canon_network, s.canon_site_id
+               ORDER BY coalesce(r.no2_hours, 0) DESC,
+                        (s.network, s.site_id) <> (s.canon_network, s.canon_site_id),
+                        s.network, s.site_id
+           ) AS priority  -- 1 = primary record
+    FROM aq.sites s
+    LEFT JOIN record_hours r USING (network, site_id)
+),
+records AS (
+    SELECT p.canon_network AS network, p.canon_site_id AS site_id, h.measured_at,
+           h.no2, h.pm25, h.ws, h.wd, h.air_temp, p.priority
     FROM obs.hourly h
-    JOIN aq.sites s USING (network, site_id)
+    JOIN priority p USING (network, site_id)
 ),
 pooled AS (
     SELECT network, site_id, measured_at,
-           -- first non-missing value, kept record before copies
-           (array_agg(no2 ORDER BY is_copy) FILTER (WHERE no2 IS NOT NULL))[1] AS no2,
-           (array_agg(pm25 ORDER BY is_copy) FILTER (WHERE pm25 IS NOT NULL))[1] AS pm25,
-           (array_agg(ws ORDER BY is_copy) FILTER (WHERE ws IS NOT NULL))[1] AS ws,
-           (array_agg(wd ORDER BY is_copy) FILTER (WHERE wd IS NOT NULL))[1] AS wd,
-           (array_agg(air_temp ORDER BY is_copy) FILTER (WHERE air_temp IS NOT NULL))[1]
+           -- first non-missing value, primary record first
+           (array_agg(no2 ORDER BY priority) FILTER (WHERE no2 IS NOT NULL))[1] AS no2,
+           (array_agg(pm25 ORDER BY priority) FILTER (WHERE pm25 IS NOT NULL))[1] AS pm25,
+           (array_agg(ws ORDER BY priority) FILTER (WHERE ws IS NOT NULL))[1] AS ws,
+           (array_agg(wd ORDER BY priority) FILTER (WHERE wd IS NOT NULL))[1] AS wd,
+           (array_agg(air_temp ORDER BY priority) FILTER (WHERE air_temp IS NOT NULL))[1]
                AS air_temp,
-           bool_and(is_copy) AS only_in_copy
+           min(priority) FILTER (WHERE no2 IS NOT NULL) > 1 AS no2_from_secondary
     FROM records
     GROUP BY network, site_id, measured_at
 )
 SELECT network, site_id, measured_at,
        CASE WHEN no2 >= -5 THEN no2 END AS no2,  -- rule 1
        no2 < -5 AS no2_removed,
-       pm25, ws, wd, air_temp, only_in_copy
+       pm25, ws, wd, air_temp, no2_from_secondary
 FROM pooled;
 
 -- One row per instrument and UTC day with at least one NO2 hour.

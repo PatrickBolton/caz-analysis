@@ -81,13 +81,26 @@ def drop_conflicting_copies(metadata: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
-def site_tables(metadata: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(sites, parameters) tables from openair metadata, validated."""
+def site_list(metadata: pd.DataFrame) -> pd.DataFrame:
+    """One row per (network, site_id) with its details (before copies are matched)."""
     metadata = drop_conflicting_copies(metadata)
     keys = ["network", "site_id"]
-    sites = metadata.drop_duplicates(keys)[keys + SITE_COLUMNS].reset_index(drop=True)
+    return metadata.drop_duplicates(keys)[keys + SITE_COLUMNS].reset_index(drop=True)
+
+
+def site_tables(
+    metadata: pd.DataFrame, judged: pd.DataFrame | None = None
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(sites, parameters) tables from openair metadata, validated.
+
+    `judged`: decisions on nearby sites in different networks (caz.feasibility.
+    judge_candidates); if None, they are judged by name only.
+    """
+    metadata = drop_conflicting_copies(metadata)
+    keys = ["network", "site_id"]
+    sites = site_list(metadata)
     sites["site_class"] = sites["location_type"].map(site_class)
-    sites = sites.merge(duplicate_mapping(sites, list(NETWORKS)), on=keys)
+    sites = sites.merge(duplicate_mapping(sites, list(NETWORKS), judged), on=keys)
     text_columns = [c for c in sites.columns if c not in ("latitude", "longitude")]
     sites = sites.astype(dict.fromkeys(text_columns, "string"))
 

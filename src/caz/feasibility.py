@@ -10,7 +10,9 @@ because it is partly treated.
 """
 
 import datetime as dt
+import re
 
+import numpy as np
 import pandas as pd
 from shapely.geometry.base import BaseGeometry
 
@@ -21,7 +23,11 @@ MIN_CAPTURE = 0.75  # UK convention for a valid annual mean
 MIN_YEARS_BEFORE = 3
 MIN_YEARS_AFTER = 1
 SEARCH_RADIUS_KM = 5.0
-DUPLICATE_SITE_KM = 0.01  # sites in different networks this close = same instrument
+# Same instrument listed in two networks (see duplicate_mapping):
+DUPLICATE_SITE_KM = 0.01  # this close: always the same instrument
+CANDIDATE_DUPLICATE_KM = 0.05  # this close: the same instrument if the data or names agree
+MIN_SAME_INSTRUMENT_R = 0.99  # correlation of overlapping hourly NO2 for the same instrument
+MIN_OVERLAP_HOURS = 720  # (30 days) fewer overlapping hours: judge by name instead
 RELOCATION_KM = 0.3  # a site replaced by another this close may be a relocation
 RELOCATION_GAP_DAYS = 366  # ... if the new one starts within this time of the old one ending
 MIN_DONOR_DISTANCE_KM = 15.0  # control city closer than this to a zone is not a donor
@@ -65,32 +71,111 @@ def no2_sites(metadata: pd.DataFrame) -> pd.DataFrame:
     return sites
 
 
-def duplicate_mapping(sites: pd.DataFrame, network_priority: list[str]) -> pd.DataFrame:
+def normalise_name(name: str) -> str:
+    """Site name for comparison: lower case, punctuation removed, spaces collapsed."""
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
+
+
+def candidate_duplicates(sites: pd.DataFrame) -> pd.DataFrame:
+    """Pairs of sites in different networks more than DUPLICATE_SITE_KM and at most
+    CANDIDATE_DUPLICATE_KM apart: possibly one instrument with differently rounded
+    coordinates (e.g. Newcastle Pilgrim Street, AQE NCA05 / LMAM NCA5, 17 m).
+
+    `sites` needs network, site_id, site_name, latitude, longitude. Returns one row per
+    pair: network_a, site_id_a, network_b, site_id_b, distance_km, same_name.
+    """
+    s = sites.reset_index(drop=True)
+    lat, lon = np.radians(s["latitude"].to_numpy()), np.radians(s["longitude"].to_numpy())
+    # haversine distance between all pairs (as in caz.geo.haversine_km)
+    dlat, dlon = lat[:, None] - lat[None, :], lon[:, None] - lon[None, :]
+    h = np.sin(dlat / 2) ** 2 + np.cos(lat[:, None]) * np.cos(lat[None, :]) * np.sin(dlon / 2) ** 2
+    km = 2 * 6371.0088 * np.arcsin(np.sqrt(h))
+    net = s["network"].to_numpy()
+    i, j = np.nonzero(
+        (km > DUPLICATE_SITE_KM) & (km <= CANDIDATE_DUPLICATE_KM) & (net[:, None] != net[None, :])
+    )
+    keep = i < j  # each pair once
+    i, j = i[keep], j[keep]
+    names = s["site_name"].map(normalise_name).to_numpy()
+    return pd.DataFrame(
+        {
+            "network_a": net[i],
+            "site_id_a": s["site_id"].to_numpy()[i],
+            "network_b": net[j],
+            "site_id_b": s["site_id"].to_numpy()[j],
+            "distance_km": km[i, j],
+            "same_name": names[i] == names[j],
+        }
+    )
+
+
+def judge_candidates(
+    candidates: pd.DataFrame, agreement: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """Decide which candidate pairs (from candidate_duplicates) are one instrument.
+
+    `agreement`: overlapping hourly NO2 per pair (network_a, site_id_a, network_b,
+    site_id_b, n_hours, r), e.g. from the database; None if there is no hourly data
+    (as in the feasibility step). A pair with at least MIN_OVERLAP_HOURS overlapping
+    hours is one instrument if r >= MIN_SAME_INSTRUMENT_R; otherwise if the names match.
+    Adds columns n_hours, r, evidence ("data" or "name") and same_instrument.
+    """
+    out = candidates.copy()
+    out["n_hours"], out["r"] = 0, np.nan
+    if agreement is not None and len(agreement) and len(out):
+        keys = ["network_a", "site_id_a", "network_b", "site_id_b"]
+        swapped = agreement.rename(
+            columns={"network_a": "network_b", "site_id_a": "site_id_b",
+                     "network_b": "network_a", "site_id_b": "site_id_a"}
+        )  # fmt: skip
+        both = pd.concat([agreement, swapped], ignore_index=True).drop_duplicates(keys)
+        out = out.drop(columns=["n_hours", "r"]).merge(both[[*keys, "n_hours", "r"]], how="left")
+        out["n_hours"] = out["n_hours"].fillna(0).astype(int)
+    by_data = out["n_hours"] >= MIN_OVERLAP_HOURS
+    out["evidence"] = np.where(by_data, "data", "name")
+    out["same_instrument"] = np.where(
+        by_data, out["r"].fillna(-1) >= MIN_SAME_INSTRUMENT_R, out["same_name"]
+    ).astype(bool)
+    return out
+
+
+def duplicate_mapping(
+    sites: pd.DataFrame, network_priority: list[str], judged: pd.DataFrame | None = None
+) -> pd.DataFrame:
     """Map every site to the instrument it is a copy of (itself, if it is not a copy).
 
-    Two sites in *different* networks within DUPLICATE_SITE_KM are treated as one
-    instrument, even if their codes differ (e.g. Aberdeen Union Street is ABD7 in
-    AURN and ABD3 in SAQN). The highest-priority network's record is kept; if
-    several kept records are within range, the copy joins the nearest one.
+    Two sites in *different* networks are treated as one instrument, even if their
+    codes differ (e.g. Aberdeen Union Street is ABD7 in AURN and ABD3 in SAQN), if
+    they are within DUPLICATE_SITE_KM, or within CANDIDATE_DUPLICATE_KM and judged
+    the same instrument by their data or names (judge_candidates; `judged` is its
+    output, computed here from names alone if not given). The highest-priority
+    network's record is kept; if several kept records qualify, the copy joins the
+    nearest one.
 
-    `sites` needs network, site_id, latitude, longitude. Returns network, site_id,
-    canon_network, canon_site_id for every input site.
+    `sites` needs network, site_id, site_name, latitude, longitude. Returns network,
+    site_id, canon_network, canon_site_id for every input site.
     """
+    if judged is None:
+        judged = judge_candidates(candidate_duplicates(sites))
+    same = judged[judged["same_instrument"]]
+    pairs = set(zip(same["network_a"], same["site_id_a"], same["network_b"], same["site_id_b"],
+                    strict=True))  # fmt: skip
+    pairs |= {(c, d, a, b) for a, b, c, d in pairs}
+
     rank = {name: i for i, name in enumerate(network_priority)}
     ordered = sites.assign(_rank=sites["network"].map(rank)).sort_values("_rank", kind="stable")
     kept: list[pd.Series] = []
     mapping = []
     for _, row in ordered.iterrows():
-        # (distance, index) of kept sites in other networks close enough to be this instrument
-        matches = [
-            (d, i)
-            for i, k in enumerate(kept)
-            if k["network"] != row["network"]
-            and (
-                d := haversine_km(row["latitude"], row["longitude"], k["latitude"], k["longitude"])
-            )
-            <= DUPLICATE_SITE_KM
-        ]
+        # (distance, index) of kept sites in other networks that are this instrument
+        matches = []
+        for i, k in enumerate(kept):
+            if k["network"] == row["network"]:
+                continue
+            d = haversine_km(row["latitude"], row["longitude"], k["latitude"], k["longitude"])
+            pair = (row["network"], row["site_id"], k["network"], k["site_id"])
+            if d <= DUPLICATE_SITE_KM or (d <= CANDIDATE_DUPLICATE_KM and pair in pairs):
+                matches.append((d, i))
         if matches:
             canon = kept[min(matches)[1]]  # nearest
         else:

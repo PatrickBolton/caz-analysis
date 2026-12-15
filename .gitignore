@@ -11,3 +11,6 @@ data/processed/
 # Planning and assistant notes stay local (not published)
 *.md
 !README.md
+
+# Private write-ups (LaTeX source and PDF)
+docs/writeup/
