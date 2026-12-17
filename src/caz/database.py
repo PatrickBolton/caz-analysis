@@ -125,7 +125,13 @@ def hourly_agreement(engine: Engine, candidates: pd.DataFrame) -> pd.DataFrame |
 
 
 # Materialized panels, in dependency order (sql/views/04_panels.sql)
-PANELS = ["panel.site_daily", "panel.site_weekly", "panel.area_weekly"]
+PANELS = [
+    "panel.site_daily",
+    "panel.site_weekly",
+    "panel.area_weekly",
+    "panel.site_daily_normalised",  # from model.deweathered_hourly
+    "panel.site_weekly_normalised",
+]
 
 PANEL_SUMMARY = """
     SELECT

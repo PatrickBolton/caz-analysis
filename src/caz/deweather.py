@@ -20,6 +20,10 @@ import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 
 TIME_VARIABLES = ["date_unix", "day_julian", "weekday", "hour"]
+N_TREES = 300
+N_SAMPLES = 500
+MAX_FEATURES = "sqrt"  # variables tried per split: sqrt(p)
+MIN_SAMPLES_LEAF = 5
 EPOCH = pd.Timestamp("1970-01-01", tz="UTC")
 
 
@@ -46,8 +50,8 @@ def time_variables(measured_at: pd.Series) -> pd.DataFrame:
 def normalise(
     hourly: pd.DataFrame,
     weather_columns: list[str],
-    n_samples: int = 500,
-    n_trees: int = 300,
+    n_samples: int = N_SAMPLES,
+    n_trees: int = N_TREES,
     seed: int = 0,
 ) -> Normalised:
     """Weather-normalise `hourly` (columns measured_at, value, *weather_columns).
@@ -59,8 +63,8 @@ def normalise(
     features = pd.concat([time_variables(df["measured_at"]), df[weather_columns]], axis=1)
     forest = RandomForestRegressor(
         n_estimators=n_trees,
-        max_features="sqrt",
-        min_samples_leaf=5,
+        max_features=MAX_FEATURES,
+        min_samples_leaf=MIN_SAMPLES_LEAF,
         oob_score=True,
         n_jobs=-1,
         random_state=seed,

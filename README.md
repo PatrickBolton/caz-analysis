@@ -16,7 +16,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 |---|---|
 | 0. Feasibility: monitors per zone, zone boundaries | ✅ |
 | 1. Data pipeline: PostGIS, 10 million hourly values, validated and cleaned | ✅ |
-| 2. Causal analysis: Birmingham replication ✅ and robustness ✅; all zones ⏳ | 🔄 |
+| 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; all zones ⏳ | 🔄 |
 | 3. Pooling across zones; Class C vs D | planned |
 | 4. Scenario tool and dashboard | planned |
 | 5. AI assistant over the results | planned |
@@ -25,6 +25,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 - `scripts/build_database.py` and `scripts/load_hourly.py` build the database and load the hourly data (resumable).
 - About 200 tests run in CI, including database tests against a throwaway Postgres.
 - `scripts/replicate_liu2023.py` and `scripts/robustness_liu2023.py` repeat a published study and stress-test the result.
+- `scripts/deweather_sites.py` weather-normalises every study monitor (2016-2025) and stores the series in the database.
 
 ## Findings so far
 - **The data are right.** Annual means recomputed from our 10 million hourly values match the networks' published statistics exactly.
@@ -52,7 +53,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 - **Weather normalisation.** Per monitor, a random forest predicts NO2 from time and ERA5 weather. Predicting again with the weather resampled gives NO2 under average weather.
 - **Counterfactual.** Synthetic control: a weighted mix of monitors in cities without a zone that tracks the treated monitor before the zone.
 - **Checks.** Simulation with a known effect, placebo sites and dates, leave-one-control-out, and the published Birmingham study.
-- **Next.** Staggered difference-in-differences across all zones, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
+- **Next.** A harder simulation and placebo calibration, then all zones: synthetic control with a difference-in-differences cross-check, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
 
 ## Running locally
 Needs [uv](https://docs.astral.sh/uv/) and Docker.

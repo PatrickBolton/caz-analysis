@@ -377,3 +377,108 @@ def test_the_record_with_most_hours_is_primary(engine: Engine) -> None:
         "2022-06-01": 40.0, "2022-06-02": 40.0, "2022-06-03": 40.0, "2022-06-04": 50.0,
     }  # fmt: skip
     assert secondary == 24  # 4 June
+
+
+def era5_frame(start: str, n: int, seed: int = 0) -> pd.DataFrame:
+    """n hours of plausible random ERA5 weather from `start` (UTC); no boundary-layer
+    height, as at Open-Meteo for January-June 2024."""
+    rng = np.random.default_rng(seed)
+    times = pd.date_range(start, periods=n, freq="h", tz="UTC").astype("datetime64[ns, UTC]")
+    return pd.DataFrame(
+        {"measured_at": times, "ws": rng.uniform(0, 10, n), "wd": rng.uniform(0, 360, n),
+         "temp": rng.uniform(-5, 20, n), "rh": rng.uniform(40, 100, n),
+         "sp": rng.uniform(980, 1030, n), "blh": np.nan,
+         "ssr": rng.uniform(0, 500, n), "tcc": rng.uniform(0, 100, n), "tp": rng.uniform(0, 2, n)}
+    )  # fmt: skip
+
+
+def test_era5_cells_are_probed_once_and_again_if_the_site_moves(engine: Engine) -> None:
+    from caz import normalisation as n
+
+    todo = n.instruments_without_cell(engine)
+    with engine.connect() as conn:
+        n_study = conn.execute(text("SELECT count(*) FROM aq.study_instruments")).scalar_one()
+    assert len(todo) == n_study > 0  # nothing probed yet
+    site = todo[todo["site_id"] == "BRISTOL_43"].iloc[0]
+    n.store_site_cell(engine, "LMAM", "BRISTOL_43", site["lat"], site["lon"], (51.5, -2.5))
+    assert "BRISTOL_43" not in set(n.instruments_without_cell(engine)["site_id"])
+    # probed at other coordinates (the site has moved since): probed again
+    n.store_site_cell(engine, "LMAM", "BRISTOL_43", site["lat"] + 0.01, site["lon"], (51.5, -2.5))
+    assert "BRISTOL_43" in set(n.instruments_without_cell(engine)["site_id"])
+    n.store_site_cell(engine, "LMAM", "BRISTOL_43", site["lat"], site["lon"], (51.5, -2.5))
+
+
+def test_weather_normalisation_is_stored_with_its_settings(engine: Engine) -> None:
+    """January 2023 at BRISTOL_43, NO2 constant at 30: a forest on a constant predicts 30,
+    whatever the weather, so the stored and weekly values are exactly 30."""
+    from caz import normalisation as n
+
+    with engine.connect() as conn:
+        site = pd.read_sql(
+            "SELECT network, site_id, cell_lat::float AS cell_lat, cell_lon::float AS cell_lon "
+            "FROM aq.site_era5_cell WHERE site_id = 'BRISTOL_43'",
+            conn,
+        ).iloc[0]
+    window = n.Window()
+    hours = 31 * 24
+    hourly.load_site_year(engine, "LMAM", "BRISTOL_43", 2023, hourly_frame(hours), "https://x")
+    n.load_era5_cell(engine, site["cell_lat"], site["cell_lon"],
+                     era5_frame("2023-01-01", hours), window)  # fmt: skip
+    assert n.cells_to_load(engine, site.to_frame().T, window).empty  # loaded, not fetched again
+
+    settings = {"n_trees": 30, "n_samples": 3, "git_commit": "abc1234"}
+    out = n.normalise_site(engine, site, "test", window, min_train_hours=100, **settings)
+    assert out["status"] == "done" and out["n_train"] == hours
+    assert site["site_id"] not in set(n.sites_to_normalise(engine, "test")["site_id"])
+    # a second run under the same label replaces the first
+    n.normalise_site(engine, site, "test", window, min_train_hours=100, **settings)
+    database.refresh_panels(engine)
+    with engine.connect() as conn:
+        run = conn.execute(text(
+            "SELECT * FROM model.deweather_runs WHERE label = 'test'"
+        )).mappings().one()  # fmt: skip
+        stored = pd.read_sql(
+            text("SELECT * FROM model.deweathered_hourly WHERE run_id = :id"), conn,
+            params={"id": run["run_id"]},
+        )  # fmt: skip
+        weekly = pd.read_sql(
+            "SELECT week_start::text, valid_days, no2_normalised, no2_observed "
+            "FROM panel.site_weekly_normalised WHERE label = 'test' ORDER BY week_start",
+            conn,
+        )
+    assert (run["n_trees"], run["n_samples"], run["git_commit"]) == (30, 3, "abc1234")
+    assert run["window_start"] == window.start and run["status"] == "done"
+    assert list(run["variables"][:4]) == ["date_unix", "day_julian", "weekday", "hour"]
+    assert "blh" not in run["variables"] and len(run["variables"]) == 4 + 8
+    assert len(stored) == hours and np.allclose(stored["normalised"], 30.0)
+    # 1 Jan 2023 is a Sunday: alone in its week, so that week has no value (rule 3)
+    first = weekly.iloc[0]
+    assert first["week_start"] == "2022-12-26" and first["valid_days"] == 1
+    assert pd.isna(first["no2_normalised"])
+    assert np.allclose(weekly["no2_normalised"].dropna(), 30.0)
+    assert weekly["no2_normalised"].notna().sum() == 4  # 2-29 January: four full weeks
+
+
+def test_too_little_data_is_recorded_as_skipped(engine: Engine) -> None:
+    from caz import normalisation as n
+
+    site = pd.Series({"network": "LMAM", "site_id": "BRISTOL_42", "cell_lat": 51.5,
+                      "cell_lon": -2.5})  # fmt: skip
+    out = n.normalise_site(engine, site, "test", n.Window(), n_trees=10, n_samples=3)
+    assert out["status"] == "skipped" and out["n_train"] == 0
+    with engine.connect() as conn:
+        status = conn.execute(text(
+            "SELECT status FROM model.deweather_runs "
+            "WHERE label = 'test' AND site_id = 'BRISTOL_42'"
+        )).scalar_one()  # fmt: skip
+    assert status == "skipped"
+
+
+def test_rebuild_keeps_weather_and_model_outputs(engine: Engine) -> None:
+    sql = (
+        "SELECT (SELECT count(*) FROM obs.era5_hourly)"
+        " + (SELECT count(*) FROM model.deweathered_hourly)"
+    )
+    before = scalar(engine, sql)
+    database.build_database(engine, grid_sites())
+    assert scalar(engine, sql) == before > 0
