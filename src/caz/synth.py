@@ -15,6 +15,12 @@ periods. Intervals use the time jackknife+ (as in augsynth's "jackknife+"): refi
 leaving out one pre-treatment period at a time, and widen each refit's effect
 estimate by its error on the period it left out.
 
+The project's own design (DECISIONS.md 2026-12-15 and 2026-12-17) uses
+fit_demeaned: every series minus its pre-treatment mean, then plain SCM weights
+(default), equal weights (difference-in-differences, a cross-check) or ridge
+augmentation (lambda over the last 52 pre periods). The functions above it
+(`fit`, `average_effect`, jackknife+) are the replication's, kept unchanged.
+
 Written here rather than imported: the R package augsynth (used by Liu et al.
 2023) has no maintained Python equivalent; see docs/DECISIONS.md.
 """
@@ -64,11 +70,11 @@ def lambda_grid(x0: np.ndarray) -> np.ndarray:
     return top * np.geomspace(1e-4, 10, LAMBDA_GRID_SIZE)
 
 
-def choose_lambda(x1: np.ndarray, x0: np.ndarray) -> float:
-    """lambda with the smallest error predicting each of the last N_CV_PERIODS
+def choose_lambda(x1: np.ndarray, x0: np.ndarray, n_periods: int = N_CV_PERIODS) -> float:
+    """lambda with the smallest error predicting each of the last `n_periods`
     pre-treatment periods from the periods before it."""
     t0 = len(x1)
-    holdouts = range(max(t0 - N_CV_PERIODS, 2), t0)
+    holdouts = range(max(t0 - n_periods, 2), t0)
     grid = lambda_grid(x0)
     errors = []
     for lam in grid:
@@ -144,6 +150,74 @@ def average_effect(result: SynthResult, y1: np.ndarray, window: np.ndarray, alph
         percent_lower=100 * lower / base,
         percent_upper=100 * upper / base,
     )
+
+
+# --- The project's design: de-meaned series ---------------------------------
+
+METHODS = ("scm", "did", "augmented")
+N_CV_PERIODS_PROJECT = 52  # lambda chosen over the last year of weeks (augmented only)
+
+
+def demean(y: np.ndarray, t0: int) -> np.ndarray:
+    """Each series (last axis = time) minus its mean over the first t0 periods (NaN ignored)."""
+    return y - np.nanmean(y[..., :t0], axis=-1, keepdims=True)
+
+
+@dataclass
+class DemeanedFit:
+    method: str  # "scm", "did" or "augmented"
+    weights: np.ndarray  # (J,) donor weights
+    gap: np.ndarray  # (T,) de-meaned treated minus weighted de-meaned donors; NaN where
+    # the treated series is missing
+    t0: int
+    lam: float | None  # ridge penalty (augmented only)
+
+    @property
+    def rmspe_pre(self) -> float:
+        """Root mean squared gap before treatment: how well the donors track the treated unit."""
+        return float(np.sqrt(np.nanmean(self.gap[: self.t0] ** 2)))
+
+    def effect(self, window: np.ndarray) -> float:
+        """Mean gap over the periods selected by boolean `window` (units of y)."""
+        return float(np.nanmean(self.gap[window]))
+
+
+def fit_demeaned(
+    y1: np.ndarray,
+    y0: np.ndarray,
+    t0: int,
+    method: str = "scm",
+    lam: float | None = None,
+    n_cv: int = N_CV_PERIODS_PROJECT,
+) -> DemeanedFit:
+    """Synthetic control on de-meaned series. y1 (T,) may have missing periods; y0 (J, T) not.
+
+    Each series has its pre-treatment mean subtracted, so the weights match changes
+    (season, shocks, trends), not levels. method:
+      - "scm": non-negative weights summing to 1 (the default);
+      - "did": equal weights 1/J, i.e. difference-in-differences against all donors;
+      - "augmented": SCM plus ridge correction, lambda by rolling prediction of the
+        last `n_cv` pre periods (unless given).
+    Pre periods where y1 is missing are left out of the fit.
+    """
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {METHODS}")
+    if np.isnan(y0).any():
+        raise ValueError("donor series must have no missing values (fill or drop donors first)")
+    d1, d0 = demean(y1, t0), demean(y0, t0)
+    observed = ~np.isnan(d1[:t0])
+    if observed.sum() < 2:
+        raise ValueError("treated series has fewer than 2 pre-treatment values")
+    x1, x0 = d1[:t0][observed], d0[:, :t0][:, observed]
+    if method == "did":
+        weights = np.full(y0.shape[0], 1 / y0.shape[0])
+    elif method == "scm":
+        weights = scm_weights(x1, x0)
+    else:
+        lam = choose_lambda(x1, x0, n_cv) if lam is None else lam
+        weights = ridge_augmented_weights(x1, x0, lam)
+    return DemeanedFit(method=method, weights=weights, gap=d1 - weights @ d0, t0=t0,
+                       lam=lam if method == "augmented" else None)  # fmt: skip
 
 
 def fill_donor_gaps(

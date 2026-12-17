@@ -1,0 +1,116 @@
+"""The project's design: de-meaned synthetic control, placebos and donor dependence.
+
+Small known-answer checks. The harder simulation (realistic noise, coverage) is
+separate (step B in docs/PLAN.md).
+"""
+
+import numpy as np
+import pytest
+
+from caz import inference as inf
+from caz.synth import demean, fit_demeaned
+
+T, T0, J = 260, 156, 12  # five years of weeks, three before the start
+
+
+def panel(effect: float = 0.0, level: float = 25.0, seed: int = 0, noise: float = 0.3):
+    """Donors on two shared factors; the treated unit is an exact mix of donors' changes
+    plus a level far above every donor (outside their range: only de-meaning copes)."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(T)
+    factors = np.vstack([np.cos(2 * np.pi * t / 52), t / T])
+    loadings = rng.uniform(0.5, 1.5, (J, 2))
+    y0 = 20 + loadings @ factors * 5 + rng.normal(0, noise, (J, T))
+    w = np.zeros(J)
+    w[:3] = [0.5, 0.3, 0.2]
+    y1 = level + w @ (y0 - y0[:, :T0].mean(axis=1, keepdims=True)) + 20
+    y1 = y1 + rng.normal(0, noise / 3, T)
+    y1[T0:] += effect
+    return y1, y0, w
+
+
+POST = np.arange(T) >= T0
+
+
+def test_demean_removes_each_series_pre_period_mean() -> None:
+    y = np.array([[1.0, 3.0, 10.0], [np.nan, 4.0, 0.0]])
+    expected = np.array([[-1.0, 1.0, 8.0], [np.nan, 0.0, -4.0]])
+    np.testing.assert_allclose(demean(y, 2), expected)
+
+
+def test_demeaned_scm_recovers_the_effect_despite_a_level_outside_the_donors() -> None:
+    y1, y0, w = panel(effect=-3.0, level=60.0)  # treated far above every donor
+    fit = fit_demeaned(y1, y0, T0)
+    assert fit.weights.min() >= 0 and fit.weights.sum() == pytest.approx(1)
+    assert fit.weights[:3] == pytest.approx(w[:3], abs=0.1)
+    assert fit.effect(POST) == pytest.approx(-3.0, abs=0.2)
+    assert fit.rmspe_pre < 0.3
+
+
+def test_did_uses_equal_weights_and_augmented_chooses_a_penalty() -> None:
+    y1, y0, _ = panel(effect=-3.0)
+    did = fit_demeaned(y1, y0, T0, "did")
+    assert did.weights == pytest.approx(np.full(J, 1 / J))
+    aug = fit_demeaned(y1, y0, T0, "augmented", n_cv=10)
+    assert aug.lam is not None and aug.lam > 0
+    assert aug.effect(POST) == pytest.approx(-3.0, abs=0.3)
+
+
+def test_missing_treated_weeks_are_left_out_and_donor_gaps_refused() -> None:
+    y1, y0, _ = panel(effect=-3.0)
+    y1[[10, 50, 200]] = np.nan
+    fit = fit_demeaned(y1, y0, T0)
+    assert np.isnan(fit.gap[[10, 50, 200]]).all()
+    assert fit.effect(POST) == pytest.approx(-3.0, abs=0.2)
+    y0[2, 5] = np.nan
+    with pytest.raises(ValueError, match="donor"):
+        fit_demeaned(y1, y0, T0)
+
+
+def test_p_value_and_interval_from_the_scaled_placebo_effects() -> None:
+    placebos = [inf.Placebo("space", str(k), effect=k, rmspe_pre=1.0) for k in (-2, -1, 0, 1, 2)]
+    out = inf.placebo_inference(effect=3.0, rmspe_pre=1.0, placebos=placebos)
+    assert out.p == pytest.approx(1 / 6)  # only the real one is as extreme
+    assert out.n_placebos == 5
+    q = np.quantile([-2, -1, 0, 1, 2], [0.975, 0.025])
+    assert (out.lower, out.upper) == pytest.approx((3 - q[0], 3 - q[1]))
+    # a poorly fitting placebo (large RMSPE) counts by its scaled effect, not its raw gap
+    noisy = [*placebos, inf.Placebo("space", "noisy", effect=6.0, rmspe_pre=10.0)]
+    assert inf.placebo_inference(3.0, 1.0, noisy).p == pytest.approx(1 / 7)
+
+
+def test_placebos_in_space_use_every_donor_once() -> None:
+    _, y0, _ = panel()
+    labels = [f"d{j}" for j in range(J)]
+    out = inf.placebos_in_space(y0, T0, POST, labels)
+    assert [p.label for p in out] == labels and all(p.kind == "space" for p in out)
+    assert np.mean([abs(p.scaled) for p in out]) < 3  # no effect anywhere: modest values
+
+
+def test_placebos_in_time_end_before_the_real_start() -> None:
+    y1, y0, _ = panel(effect=-3.0)
+    out = inf.placebos_in_time(y1, y0, start=T0, window=(0, 25), min_pre=52, max_pre=104)
+    starts = [int(p.label) for p in out]
+    assert starts[0] == T0 - 26 and all(s >= 52 for s in starts)
+    assert all(a - b == inf.TIME_PLACEBO_STEP for a, b in zip(starts[:-1], starts[1:], strict=True))
+    assert max(abs(p.effect) for p in out) < 1  # the real effect never leaks in
+
+
+def test_one_dominant_donor_is_flagged_fragile() -> None:
+    y1, y0, _ = panel(effect=-3.0)
+    y1 = y0[0] - y0[0, :T0].mean() + 50  # copies donor 0 only
+    y1[T0:] -= 3.0
+    labels = [f"d{j}" for j in range(J)]
+    cities = ["a", "a", "b", "b", "c", "c", "d", "d", "e", "e", "f", "f"]
+    dep = inf.donor_dependence(y1, y0, T0, POST, labels, cities, interval_width=1.0)
+    assert dep.max_weight_donor == "d0" and dep.max_weight > 0.9
+    assert dep.j_eff < 1.5 and dep.fragile
+    assert set(dep.loo_city) == {"a", "b", "c", "d", "e", "f"}
+
+
+def test_equal_weights_are_not_fragile() -> None:
+    y1, y0, _ = panel(effect=-3.0)
+    labels = [f"d{j}" for j in range(J)]
+    cities = [f"c{j}" for j in range(J)]
+    dep = inf.donor_dependence(y1, y0, T0, POST, labels, cities, 5.0, method="did")
+    assert dep.j_eff == pytest.approx(J) and len(dep.loo_site) == J and not dep.fragile
