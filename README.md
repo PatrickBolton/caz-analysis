@@ -37,7 +37,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 
 ## Known limitations
 - Most zones have only 1-3 monitors inside. Bath and Birmingham have none usable, so they are excluded; Bristol is the only English Class D zone analysed.
-- The Air Quality England network has been offline since October 2026, and councils' own monitors are not yet included.
+- Councils' own monitors (diffusion tubes, monitors outside the national networks) are not yet included.
 - Results so far cover two Birmingham sites only.
 
 ## Questions
@@ -51,10 +51,12 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
   - Monitors are labelled inside, at the edge (≤ 1 km out) or outside each zone boundary.
   - Cleaning: NO2 below -5 µg/m³ is treated as missing; a day needs 18 of 24 hours; a week needs 5 of 7 days.
 - **Weather normalisation.** Per monitor, a random forest predicts NO2 from time and ERA5 weather. Predicting again with the weather resampled gives NO2 under average weather.
-- **Counterfactual.** Synthetic control: a weighted mix of monitors in cities without a zone that tracks the treated monitor before the zone.
+- **Counterfactual.** Synthetic control: a weighted mix of monitors in cities without a zone that tracks the zone's monitors over up to 5 years before it, matching changes rather than levels, with a ridge correction where the fit is imperfect.
+- **Uncertainty.** Placebos: the same method at control sites and at fake earlier dates, where nothing happened, sets the p-value and interval.
 - **Checks.** Simulation with a known effect, placebo sites and dates, leave-one-control-out, and the published Birmingham study.
 - **Method test.** 8,000 simulated zones with noise copied from real monitors (persistent, shared national patterns, real data gaps), run through the same code as the real zones: estimates unbiased, 95% intervals cover the true effect 97-98% of the time, false alarms 2-3%. A single zone can reliably detect cuts of about 3 µg/m³ or more.
-- **Next.** Placebo calibration on real control sites, then all zones: synthetic control with a difference-in-differences cross-check, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
+- **Calibration on real data.** Each control site in turn played a zone that did nothing, at the real zones' start dates: 94-98% of the 95% intervals contain zero. Real data are noisier than the simulation, so a single zone reliably detects only cuts of about 4 µg/m³ or more; pooling across zones matters.
+- **Next.** All zones: synthetic control with a difference-in-differences cross-check, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
 
 ## Running locally
 Needs [uv](https://docs.astral.sh/uv/) and Docker.
@@ -70,6 +72,9 @@ uv run --env-file .env python scripts/check_hourly.py        # vs openair's annu
 uv run --env-file .env python scripts/replicate_liu2023.py   # Birmingham check
 uv run --env-file .env python scripts/robustness_liu2023.py  # its robustness checks
 uv run --env-file .env python scripts/make_figures.py        # the map above
+uv run --env-file .env python scripts/deweather_sites.py     # weather normalisation (~1.5 h)
+uv run python scripts/simulate_validation.py                 # simulation test of the method
+uv run --env-file .env python scripts/calibrate_placebos.py  # real-data calibration (~15 min)
 uv run --env-file .env pytest -m db       # database tests (throwaway caz_test database)
 docker compose down                       # stop (data kept in a Docker volume)
 ```
