@@ -482,3 +482,41 @@ def test_rebuild_keeps_weather_and_model_outputs(engine: Engine) -> None:
     before = scalar(engine, sql)
     database.build_database(engine, grid_sites())
     assert scalar(engine, sql) == before > 0
+
+
+def test_zone_run_is_stored_and_replaced(engine: Engine) -> None:
+    """A simulated zone (DiD, the fastest specification) and a skipped fit, stored twice
+    under one label: the second run replaces the first."""
+    import datetime as dt
+
+    from caz import simulate as sim
+    from caz import zone_panel as zp
+    from caz import zone_run as zr
+
+    rng = np.random.default_rng(2)
+    monitors, controls, cities = sim.simulate_series(sim.NoiseModel.from_json(), rng, -2.0, 400)
+    zone = zr.ZoneInput("bristol", zp.calendar()[400].date(), dt.date(2018, 6, 1), monitors)
+    did = next(s for s in zr.SPECIFICATIONS if s.name == "did")
+    early = next(s for s in zr.SPECIFICATIONS if s.name == "anticipation")
+    results = [zr.fit_job(zr.Job(zone, spec, "zone"), controls, cities) for spec in (did, early)]
+    for _ in range(2):
+        zr.store_run(engine, "test", results, git_commit="abc1234")
+    with engine.connect() as conn:
+        view = pd.read_sql("SELECT * FROM model.zone_results WHERE label = 'test'", conn)
+        counts = conn.execute(text("""
+            SELECT (SELECT count(*) FROM model.zone_runs),
+                   (SELECT count(*) FROM model.zone_fits),
+                   (SELECT count(*) FROM model.zone_fit_weights),
+                   (SELECT count(*) FROM model.zone_fit_weeks),
+                   (SELECT count(*) FROM model.zone_placebos)
+        """)).one()  # fmt: skip
+        settings = conn.execute(text("SELECT settings FROM model.zone_runs")).scalar_one()
+    done = results[0]
+    assert counts == (1, 2, len(done.weights), len(done.weeks), sum(map(len, done.placebos)))
+    assert settings["default_method"] == "augmented" and settings["max_pre_weeks"] == 260
+    main = view[view["specification"] == "did"].set_index("window_name")
+    assert set(main.index) == {"year1", "year2", "all"}
+    assert main.loc["year1", "effect"] == pytest.approx(done.estimates[0]["effect"])
+    skipped = view[view["specification"] == "anticipation"].iloc[0]
+    assert skipped["status"] == "skipped" and "fewer than 156" in skipped["detail"]
+    assert pd.isna(skipped["window_name"])

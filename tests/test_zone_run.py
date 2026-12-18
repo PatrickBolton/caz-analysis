@@ -1,0 +1,79 @@
+"""The all-zone run (caz.zone_run), on simulated data."""
+
+import datetime as dt
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from caz import simulate as sim
+from caz import zone_panel as zp
+from caz import zone_run as zr
+
+START = 400  # week index of the simulated charging start
+
+
+@pytest.fixture(scope="module")
+def data():
+    model = sim.NoiseModel.from_json()
+    rng = np.random.default_rng(5)
+    monitors, controls, cities = sim.simulate_series(model, rng, -2.0, START, n_inside=2)
+    weeks = zp.calendar()
+    zone = zr.ZoneInput("edinburgh", weeks[START].date(), dt.date(2018, 6, 1), monitors)
+    return zone, controls, cities
+
+
+def test_jobs_cover_specifications_and_monitors(data) -> None:
+    zone, _, _ = data
+    other = zr.ZoneInput("tyneside", zone.charging_start, zone.decision_date, zone.monitors)
+    names = [(j.zone.zone_id, j.spec.name, j.unit) for j in zr.jobs([zone, other])]
+    assert ("edinburgh", "main", "m0") in names and ("edinburgh", "main", "m1") in names
+    assert ("edinburgh", "plain", "m0") not in names  # per monitor: main only
+    assert ("edinburgh", "without_EDNS", "zone") in names
+    assert ("tyneside", "without_EDNS", "zone") not in names
+    assert len(names) == 2 * (len(zr.SPECIFICATIONS) - 1 + 2) + 1
+
+
+def test_main_fit_gives_complete_tables(data) -> None:
+    zone, controls, cities = data
+    result = zr.fit_job(zr.Job(zone, zr.SPECIFICATIONS[0], "zone"), controls, cities)
+    zr.validate(result)
+    fit = result.fit
+    assert fit["status"] == "done" and fit["method"] == "augmented"
+    assert fit["n_pre_weeks"] == zp.MAX_PRE_WEEKS and fit["n_donors"] == len(result.weights)
+    assert result.weights["weight"].sum() == pytest.approx(1)
+    assert len(result.weeks) == fit["n_pre_weeks"] + fit["n_post_weeks"]  # a Monday start
+    gap = result.weeks["treated"] - result.weeks["synthetic"]
+    assert np.allclose(gap.dropna(), result.weeks["gap"].dropna())
+    assert [e["window_name"] for e in result.estimates] == ["year1", "year2", "all"]
+    assert all(
+        len(p) == e["n_placebos"] for p, e in zip(result.placebos, result.estimates, strict=True)
+    )
+    year1 = result.estimates[0]
+    assert year1["lower_95"] <= year1["effect"] <= year1["upper_95"]
+
+
+def test_a_too_early_decision_date_is_recorded_as_skipped(data) -> None:
+    zone, controls, cities = data
+    spec = next(s for s in zr.SPECIFICATIONS if s.name == "anticipation")
+    result = zr.fit_job(zr.Job(zone, spec, "zone"), controls, cities)
+    zr.validate(result)
+    assert result.fit["status"] == "skipped" and "fewer than 156" in result.fit["detail"]
+    assert result.estimates == []
+
+
+def test_inputs_drop_covid_weeks_take_logs_and_drop_monitors(data) -> None:
+    zone, controls, _ = data
+    spec = zr.Specification("x", log=True, drop_covid=True, drop_monitors=("m1",))
+    weeks, monitors, ctrl = zr._inputs(zr.Job(zone, spec, "zone"), controls)
+    assert not ((weeks >= pd.Timestamp("2020-03-23")) & (weeks <= pd.Timestamp("2021-08-08"))).any()
+    assert list(monitors.columns) == ["m0"]
+    assert np.allclose(np.exp(ctrl.loc[weeks[0]]), controls.loc[weeks[0]], equal_nan=True)
+
+
+def test_validation_refuses_an_effect_outside_its_interval(data) -> None:
+    zone, controls, cities = data
+    result = zr.fit_job(zr.Job(zone, zr.SPECIFICATIONS[1], "zone"), controls, cities)
+    result.estimates[0]["effect"] = result.estimates[0]["upper_95"] + 1
+    with pytest.raises(Exception, match="outside its interval"):
+        zr.validate(result)
