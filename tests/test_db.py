@@ -520,3 +520,26 @@ def test_zone_run_is_stored_and_replaced(engine: Engine) -> None:
     skipped = view[view["specification"] == "anticipation"].iloc[0]
     assert skipped["status"] == "skipped" and "fewer than 156" in skipped["detail"]
     assert pd.isna(skipped["window_name"])
+
+
+def test_pooled_run_is_stored_and_replaced(engine: Engine) -> None:
+    """A quick pooled fit stored twice under one label: the second replaces the first."""
+    from caz import pooling as pl
+    from caz import pooling_run as pr
+
+    inputs = pd.DataFrame({"zone_id": ["a", "b", "c"], "effect": [-1.0, -2.0, 0.5],
+                           "s_interval": [1.0, 2.0, 1.5], "cars": [False, True, False],
+                           "scottish": [False, True, False]})  # fmt: skip
+    result = pr.fit_version(inputs, pr.VERSIONS[0], pl.Sampling(draws=200, tune=200, chains=2))
+    for _ in range(2):
+        pr.store_run(engine, "test", "main", [result], git_commit="abc1234")
+    with engine.connect() as conn:
+        counts = conn.execute(text("""
+            SELECT (SELECT count(*) FROM model.pooled_runs),
+                   (SELECT count(*) FROM model.pooled_fits),
+                   (SELECT count(*) FROM model.pooled_inputs),
+                   (SELECT count(*) FROM model.pooled_estimates)
+        """)).one()  # fmt: skip
+        fit = conn.execute(text("SELECT zones, priors FROM model.pooled_fits")).one()
+    assert counts == (1, 1, 3, len(result["estimates"]))
+    assert fit.zones == ["a", "b", "c"] and fit.priors["mu_sd"] == 5.0
