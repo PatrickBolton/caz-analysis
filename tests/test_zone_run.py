@@ -36,7 +36,9 @@ def test_jobs_cover_specifications_and_monitors(data) -> None:
 
 def test_main_fit_gives_complete_tables(data) -> None:
     zone, controls, cities = data
-    result = zr.fit_job(zr.Job(zone, zr.SPECIFICATIONS[0], "zone"), controls, cities)
+    thresholds = {"year1": 0.0, "year2": 1e9}  # no threshold for "all"
+    result = zr.fit_job(zr.Job(zone, zr.SPECIFICATIONS[0], "zone"), controls, cities,
+                        thresholds)  # fmt: skip
     zr.validate(result)
     fit = result.fit
     assert fit["status"] == "done" and fit["method"] == "augmented"
@@ -49,8 +51,23 @@ def test_main_fit_gives_complete_tables(data) -> None:
     assert all(
         len(p) == e["n_placebos"] for p, e in zip(result.placebos, result.estimates, strict=True)
     )
-    year1 = result.estimates[0]
+    year1, year2, all_weeks = result.estimates
     assert year1["lower_95"] <= year1["effect"] <= year1["upper_95"]
+    # method disagreement: augmented against plain SCM on the same panel
+    assert year1["method_gap"] == pytest.approx(year1["effect"] - year1["plain_effect"])
+    assert year1["method_disagrees"] is True and year2["method_disagrees"] is False
+    assert all_weeks["method_disagrees"] is None and all_weeks["plain_effect"] is not None
+
+
+def test_plain_and_log_fits_have_no_method_comparison(data) -> None:
+    zone, controls, cities = data
+    for name in ("plain", "log"):
+        spec = next(s for s in zr.SPECIFICATIONS if s.name == name)
+        assert not (spec.method == "augmented" and not spec.log)
+    # fit_job compares only augmented fits in ug/m3; checked on the cheap plain fit
+    result = zr.fit_job(zr.Job(zone, zr.SPECIFICATIONS[1], "zone"), controls, cities,
+                        {"year1": 0.0})  # fmt: skip
+    assert all("method_disagrees" not in e for e in result.estimates)
 
 
 def test_a_too_early_decision_date_is_recorded_as_skipped(data) -> None:

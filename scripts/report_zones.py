@@ -6,8 +6,10 @@ have been reviewed (DECISIONS.md 2026-12-18):
 
 Effects in ug/m3 (log specification: log units), with 95% placebo intervals and
 p-values; flags: F = fragile (rests on one donor site or city), S = level shift in the
-pre-period, C = failed the real-data calibration (plain SCM, year 2 and all weeks;
-reported, not for conclusions). Also written to data/processed/zones/results.csv.
+pre-period, M = main and plain SCM disagree beyond the 95th percentile seen at the
+calibration's control sites (the result depends on the weighting), C = failed the
+real-data calibration (plain SCM, year 2 and all weeks; reported, not for conclusions).
+Also written to data/processed/zones/results.csv.
 """
 
 import argparse
@@ -29,6 +31,7 @@ def cell(row: pd.Series) -> str:
     if row["status"] != "done":
         return "-"
     flags = ("F" if row["fragile"] else "") + ("S" if row["shift_flagged"] else "")
+    flags += "M" if row["method_disagrees"] is True else ""
     flags += "C" if (row["specification"], row["window_name"]) in CALIBRATION_FAILED else ""
     return (f"{row['effect']:+.2f} [{row['lower_95']:+.1f}, {row['upper_95']:+.1f}] "
             f"p={row['p_value']:.2f} {flags}").strip()  # fmt: skip

@@ -9,6 +9,9 @@ tables, and prints what can be judged without seeing any effect: pre-period fit,
 donors and weights, level-shift flags, placebos, fragility. Review these, record any
 last design decision, then see the effects with scripts/report_zones.py (stage 2;
 DECISIONS.md 2026-12-18). Diagnostics also go to data/processed/zones/diagnostics.csv.
+
+Needs the calibration results (scripts/calibrate_placebos.py) for the thresholds of the
+method-disagreement flag.
 """
 
 import argparse
@@ -19,12 +22,14 @@ from pathlib import Path
 
 import pandas as pd
 
+from caz import calibration as cal
 from caz import zone_run as zr
 from caz.db import get_engine
 from caz.zone_panel import control_series
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "processed" / "zones"
+CALIBRATION = ROOT / "data" / "processed" / "calibration" / "results.csv"
 FIT_COLUMNS = [
     "zone_id", "unit", "specification", "status", "n_pre_weeks", "n_post_weeks", "n_monitors",
     "n_donors", "n_donor_cities", "donor_weeks_filled", "rmspe_pre", "lambda", "j_eff",
@@ -35,9 +40,9 @@ FIT_COLUMNS = [
 _shared: tuple | None = None
 
 
-def _init(controls: pd.DataFrame, cities: pd.Series) -> None:
+def _init(controls: pd.DataFrame, cities: pd.Series, method_gap: dict[str, float]) -> None:
     global _shared
-    _shared = (controls, cities)
+    _shared = (controls, cities, method_gap)
 
 
 def _fit(job: zr.Job) -> zr.FitResult:
@@ -63,6 +68,7 @@ def diagnostics(results: list[zr.FitResult]) -> tuple[pd.DataFrame, pd.DataFrame
          "specification": r.fit["specification"], "window": e["window_name"],
          "status": e["status"], "n_weeks": e.get("n_weeks"), "n_placebos": e.get("n_placebos"),
          "fragile": e.get("fragile"), "most_influential": e.get("most_influential"),
+         "method_disagrees": e.get("method_disagrees"),
          "detail": e.get("detail")}
         for r in results for e in r.estimates
     ])  # fmt: skip
@@ -73,6 +79,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--label", default="main")
     args = parser.parse_args()
+    if not CALIBRATION.exists():
+        raise SystemExit(f"{CALIBRATION} missing: run scripts/calibrate_placebos.py first")
+    method_gap = cal.method_gap_thresholds(pd.read_csv(CALIBRATION))
+    print("Method-disagreement thresholds (ug/m3): "
+          + ", ".join(f"{w} {v:.2f}" for w, v in method_gap.items()))  # fmt: skip
     engine = get_engine()
     zr.ensure_tables(engine)
     zones = zr.zone_inputs(engine)
@@ -81,7 +92,7 @@ def main() -> None:
     print(f"{len(zones)} zones, {len(jobs)} fits", flush=True)
     t0 = time.time()
     results = []
-    with ProcessPoolExecutor(initializer=_init, initargs=(controls, cities)) as pool:
+    with ProcessPoolExecutor(initializer=_init, initargs=(controls, cities, method_gap)) as pool:
         futures = {pool.submit(_fit, job): job for job in jobs}
         for k, future in enumerate(as_completed(futures), 1):
             job = futures[future]
@@ -90,7 +101,7 @@ def main() -> None:
                   f"({time.time() - t0:.0f} s)", flush=True)  # fmt: skip
     order = {(j.zone.zone_id, j.spec.name, j.unit): i for i, j in enumerate(jobs)}
     results.sort(key=lambda r: order[(r.fit["zone_id"], r.fit["specification"], r.fit["unit"])])
-    run_id = zr.store_run(engine, args.label, results, git_commit())
+    run_id = zr.store_run(engine, args.label, results, git_commit(), method_gap)
     print(f"stored as run {run_id} (label '{args.label}')\n")
 
     fits, windows = diagnostics(results)

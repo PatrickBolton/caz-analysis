@@ -51,7 +51,8 @@ plt.rcParams.update({
 ESTIMATES = text("""
     SELECT f.fit_id, f.zone_id, f.unit, f.specification, f.start_date, f.first_post_week,
            f.n_post_weeks, f.shift_flagged, e.estimate_id, e.window_name, e.effect,
-           e.lower_95, e.upper_95, e.p_value, e.fragile, e.n_placebos, f.rmspe_pre
+           e.lower_95, e.upper_95, e.p_value, e.fragile, e.n_placebos, f.rmspe_pre,
+           e.method_disagrees
     FROM model.zone_runs r JOIN model.zone_fits f USING (run_id)
     JOIN model.zone_estimates e USING (fit_id)
     WHERE r.label = :label AND e.status = 'done'
@@ -77,6 +78,7 @@ def title(zone_id: str) -> str:
 
 def flags(row: pd.Series) -> str:
     out = ("F" if row["fragile"] else "") + ("S" if row["shift_flagged"] else "")
+    out += "M" if row["method_disagrees"] is True else ""
     return out + ("C" if (row["specification"], row["window_name"]) in CALIBRATION_FAILED else "")
 
 
@@ -156,7 +158,8 @@ def effects(est: pd.DataFrame, zones: list[str]) -> plt.Figure:
     ax.set_title("Zone effects with 95% placebo intervals (zone average, main specification)",
                  loc="left", pad=28)  # fmt: skip
     note = ("Flags at right: F fragile (rests on one donor site or city), S level shift in "
-            "the pre-period. 2024 zones have no year 2.")  # fmt: skip
+            "the pre-period, M main and plain\nsynthetic control disagree (beyond the 95th "
+            "percentile at control sites). 2024 zones have no year 2.")  # fmt: skip
     fig.text(0.01, -0.02, note, color=INK_2, fontsize=8)
     return fig
 

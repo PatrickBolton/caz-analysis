@@ -79,3 +79,18 @@ def test_pre_fit_check_flags_a_badly_fitting_unit(data) -> None:
     bad = cal.pre_fit_check(panel)
     assert bad["poor_fit"] and bad["percentile"] == 1.0 > good["percentile"]
     assert "effect" not in bad
+
+
+def test_method_gap_thresholds_use_paired_fake_zones() -> None:
+    gaps = np.arange(1, 21) / 10  # |augmented - scm| = 0.1 ... 2.0 at 20 fake zones
+    rows = []
+    for k, gap in enumerate(gaps):
+        rows += [{"site": f"s{k}", "start_date": "2023-01-30", "window": "year1",
+                  "method": "scm", "estimated": True, "effect": 1.0},
+                 {"site": f"s{k}", "start_date": "2023-01-30", "window": "year1",
+                  "method": "augmented", "estimated": True, "effect": 1.0 - gap}]  # fmt: skip
+    lone = {"site": "lone", "start_date": "2023-01-30", "window": "year1", "method": "scm",
+            "estimated": True, "effect": 50.0}  # fmt: skip
+    rows.append(lone)  # no augmented partner: ignored
+    thresholds = cal.method_gap_thresholds(pd.DataFrame(rows))
+    assert thresholds == {"year1": pytest.approx(np.quantile(gaps, 0.95))}

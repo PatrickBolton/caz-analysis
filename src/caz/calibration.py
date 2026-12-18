@@ -15,6 +15,11 @@ sites.
 Augmentation rule: ridge augmentation becomes the default if more than a third of
 the zones' average inside series fit their pre-period worse than the 90th percentile
 of their placebo sites. Uses pre-period fits only; no effect is returned.
+
+Method-disagreement thresholds: at the fake zones the true effect is zero, so how far
+the augmented and plain estimates of the same fake zone fall apart shows how much the
+weighting alone can move an estimate. A real zone's estimates are flagged when they
+differ by more than the 95th percentile of that (DECISIONS.md 2026-12-18).
 """
 
 import datetime as dt
@@ -32,6 +37,7 @@ MIN_COVERAGE = 0.92  # DECISIONS.md 2026-12-17
 AUGMENT_PERCENTILE = 0.9
 AUGMENT_SHARE = 1 / 3
 N_BOOT = 2000
+METHOD_GAP_QUANTILE = 0.95
 
 
 def fake_zone_panel(
@@ -142,3 +148,13 @@ def pre_fit_check(panel: ZonePanel, method: str = "scm") -> dict:
 def augmentation_needed(checks: pd.DataFrame) -> bool:
     """The pre-registered rule: more than a third of the zones fit poorly."""
     return bool(checks["poor_fit"].mean() > AUGMENT_SHARE)
+
+
+def method_gap_thresholds(results: pd.DataFrame) -> dict[str, float]:
+    """Per window: the 95th percentile of |augmented - plain| over fake zones where both
+    methods gave an estimate (calibration results; true effect zero)."""
+    done = results[results["estimated"]]
+    paired = done.pivot_table(index=["site", "start_date", "window"], columns="method",
+                              values="effect").dropna(subset=["scm", "augmented"])  # fmt: skip
+    gap = (paired["augmented"] - paired["scm"]).abs()
+    return {w: float(g.quantile(METHOD_GAP_QUANTILE)) for w, g in gap.groupby(level="window")}

@@ -86,8 +86,19 @@ CREATE TABLE IF NOT EXISTS model.zone_estimates (
     most_influential text,
     max_shift        double precision,  -- largest move from dropping one site or city
     fragile          boolean,
+    plain_effect     double precision,  -- plain SCM on the same panel (augmented fits)
+    method_gap       double precision,  -- effect minus plain_effect
+    method_gap_threshold double precision,  -- 95th percentile of |gap| at fake zones
+    method_disagrees boolean,           -- |method_gap| above the threshold
     UNIQUE (fit_id, window_name)
 );
+
+-- Added 2026-12-18 to tables created before the method-disagreement flag.
+ALTER TABLE model.zone_estimates
+    ADD COLUMN IF NOT EXISTS plain_effect double precision,
+    ADD COLUMN IF NOT EXISTS method_gap double precision,
+    ADD COLUMN IF NOT EXISTS method_gap_threshold double precision,
+    ADD COLUMN IF NOT EXISTS method_disagrees boolean;
 
 -- The placebos behind each estimate (for plots, and for pooling across zones later).
 CREATE TABLE IF NOT EXISTS model.zone_placebos (
@@ -107,7 +118,8 @@ SELECT r.label, f.zone_id, f.unit, f.specification, f.method, f.start_kind, e.wi
        e.effect, e.lower_95, e.upper_95,
        e.p_value, e.n_placebos, f.rmspe_pre, f.n_donors, f.j_eff, f.max_weight_donor,
        e.fragile, e.most_influential, f.shift_flagged, f.shift_size, f.shift_week,
-       f.n_pre_weeks, f.n_post_weeks, e.n_weeks
+       f.n_pre_weeks, f.n_post_weeks, e.n_weeks, e.plain_effect, e.method_gap,
+       e.method_disagrees
 FROM model.zone_runs r
 JOIN model.zone_fits f USING (run_id)
 LEFT JOIN model.zone_estimates e USING (fit_id);

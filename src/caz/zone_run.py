@@ -13,6 +13,11 @@ Specifications (DECISIONS.md 2026-12-17 and 2026-12-18):
 Windows: year 1, year 2 (if reached), all post weeks. Each fit is one job; jobs share
 nothing, so they run in parallel.
 
+Method disagreement (a flag, like the level-shift flag; DECISIONS.md 2026-12-18): each
+augmented estimate in ug/m3 is compared with plain SCM on the same panel; it is flagged
+when the two differ by more than the 95th percentile seen at the calibration's fake
+zones (caz.calibration.method_gap_thresholds), i.e. the result depends on the weighting.
+
 The run is in two stages (DECISIONS.md 2026-12-18): scripts/run_zones.py stores
 everything and shows diagnostics only; scripts/report_zones.py shows the effects.
 """
@@ -29,7 +34,7 @@ from sqlalchemy import Engine, text
 
 from caz import inference as inf
 from caz import zone_panel as zp
-from caz.synth import demean
+from caz.synth import demean, fit_demeaned
 from caz.zone_effects import DEFAULT_METHOD, NoEstimateError, estimate
 
 EDINBURGH_STEP_MONITOR = "AURN EDNS"
@@ -114,8 +119,16 @@ def _inputs(job: Job, controls: pd.DataFrame) -> tuple:
     return weeks, monitors, controls
 
 
-def fit_job(job: Job, controls: pd.DataFrame, cities: pd.Series) -> FitResult:
-    """Build the panel, estimate every window, and return plain tables."""
+def fit_job(
+    job: Job,
+    controls: pd.DataFrame,
+    cities: pd.Series,
+    method_gap: dict[str, float] | None = None,
+) -> FitResult:
+    """Build the panel, estimate every window, and return plain tables.
+
+    method_gap: per-window thresholds for the method-disagreement flag (None: the plain
+    comparison is stored but nothing is flagged)."""
     spec = job.spec
     start_date = getattr(job.zone, spec.start_kind)
     fit_row = {
@@ -130,6 +143,10 @@ def fit_job(job: Job, controls: pd.DataFrame, cities: pd.Series) -> FitResult:
         return FitResult(fit_row | {"status": "skipped", "detail": str(e)})
     result = FitResult(fit_row)
     first = None
+    compare = spec.method == "augmented" and not spec.log  # thresholds are in ug/m3
+    if compare:
+        y1, y0 = panel.design_arrays()
+        plain = fit_demeaned(y1, y0, panel.t0, "scm")
     for window in panel.windows():
         row = {"window_name": window}
         try:
@@ -150,7 +167,8 @@ def fit_job(job: Job, controls: pd.DataFrame, cities: pd.Series) -> FitResult:
             "loo_city_min": _min(dep.loo_city), "loo_city_max": _max(dep.loo_city),
             "most_influential": dep.most_influential, "max_shift": dep.max_shift,
             "fragile": bool(dep.fragile),
-        })  # fmt: skip
+        } | (_method_gap(inf_.effect, plain.effect(mask), window, method_gap)
+             if compare else {}))  # fmt: skip
         result.placebos.append(pd.DataFrame(
             [{"kind": p.kind, "label": p.label, "effect": p.effect, "rmspe_pre": p.rmspe_pre,
               "pre_shift": None if np.isnan(p.pre_shift) else p.pre_shift} for p in est.placebos]
@@ -167,6 +185,16 @@ def fit_job(job: Job, controls: pd.DataFrame, cities: pd.Series) -> FitResult:
     })  # fmt: skip
     result.weeks = _weekly_series(panel, first)
     return result
+
+
+def _method_gap(
+    effect: float, plain: float, window: str, thresholds: dict[str, float] | None
+) -> dict:
+    """The plain-SCM comparison of one augmented estimate, and its flag."""
+    gap = effect - plain
+    limit = None if thresholds is None else thresholds.get(window)
+    return {"plain_effect": plain, "method_gap": gap, "method_gap_threshold": limit,
+            "method_disagrees": None if limit is None else bool(abs(gap) > limit)}  # fmt: skip
 
 
 def _min(d: dict) -> float | None:
@@ -283,7 +311,7 @@ def _sql_value(v):
     return v
 
 
-def settings() -> dict:
+def settings(method_gap: dict[str, float] | None = None) -> dict:
     """What the run used, stored with it."""
     return {
         "specifications": [s.__dict__ for s in SPECIFICATIONS],
@@ -297,18 +325,27 @@ def settings() -> dict:
         "treated_average": "weeks when all inside monitors report",
         "fragile_augmented": "leave-one-out shift only; j_eff from the plain SCM weights",
         "calibration_failed": sorted(CALIBRATION_FAILED),
+        "method_gap_thresholds": method_gap,
+        "method_gap": "augmented vs plain SCM on the same panel; flag above the 95th "
+                      "percentile of |difference| at the calibration's fake zones",
     }  # fmt: skip
 
 
-def store_run(engine: Engine, label: str, results: list[FitResult], git_commit: str | None) -> int:
+def store_run(
+    engine: Engine,
+    label: str,
+    results: list[FitResult],
+    git_commit: str | None,
+    method_gap: dict[str, float] | None = None,
+) -> int:
     """Validate and store a run in one transaction, replacing any earlier run of `label`."""
     for result in results:
         validate(result)
     with engine.begin() as conn:
         conn.execute(DELETE_RUN, {"label": label})
+        stored = json.dumps(settings(method_gap), default=str)
         run_id = conn.execute(INSERT_RUN, {"label": label, "git_commit": git_commit,
-                                           "settings": json.dumps(settings(), default=str)}
-                              ).scalar_one()  # fmt: skip
+                                           "settings": stored}).scalar_one()  # fmt: skip
         for result in results:
             [fit_id] = _insert(conn, "zone_fits", [result.fit | {"run_id": run_id}], "fit_id")
             _insert(
