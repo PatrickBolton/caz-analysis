@@ -56,6 +56,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 - **Checks.** Simulation with a known effect, placebo sites and dates, leave-one-control-out, and the published Birmingham study.
 - **Method test.** 8,000 simulated zones with noise copied from real monitors (persistent, shared national patterns, real data gaps), run through the same code as the real zones: estimates unbiased, 95% intervals cover the true effect 97-98% of the time, false alarms 2-3%. A single zone can reliably detect cuts of about 3 µg/m³ or more.
 - **Calibration on real data.** Each control site in turn played a zone that did nothing, at the real zones' start dates: 94-98% of the 95% intervals contain zero. Real data are noisier than the simulation, so a single zone reliably detects only cuts of about 4 µg/m³ or more; pooling across zones matters.
+- **Code cross-check.** On two zones, the plain and ridge-augmented synthetic control estimates are reproduced exactly by an independent package (pysyncon). A Bayesian version (CausalPy, PyMC) agrees at its posterior mode; its posterior mean differs by up to 0.3 µg/m³, as expected when most donor weights are zero.
 - **Next.** All zones: synthetic control with a difference-in-differences cross-check, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
 
 ## Running locally
@@ -75,6 +76,7 @@ uv run --env-file .env python scripts/make_figures.py        # the map above
 uv run --env-file .env python scripts/deweather_sites.py     # weather normalisation (~1.5 h)
 uv run python scripts/simulate_validation.py                 # simulation test of the method
 uv run --env-file .env python scripts/calibrate_placebos.py  # real-data calibration (~15 min)
+uv run --group crosscheck --env-file .env python scripts/cross_check.py  # vs pysyncon, CausalPy
 uv run --env-file .env pytest -m db       # database tests (throwaway caz_test database)
 docker compose down                       # stop (data kept in a Docker volume)
 ```
