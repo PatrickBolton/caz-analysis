@@ -16,7 +16,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 |---|---|
 | 0. Feasibility: monitors per zone, zone boundaries | ✅ |
 | 1. Data pipeline: PostGIS, 10 million hourly values, validated and cleaned | ✅ |
-| 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; all zones ⏳ | 🔄 |
+| 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; method tested on simulated data with realistic noise ✅; all zones ⏳ | 🔄 |
 | 3. Pooling across zones; Class C vs D | planned |
 | 4. Scenario tool and dashboard | planned |
 | 5. AI assistant over the results | planned |
@@ -53,7 +53,8 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 - **Weather normalisation.** Per monitor, a random forest predicts NO2 from time and ERA5 weather. Predicting again with the weather resampled gives NO2 under average weather.
 - **Counterfactual.** Synthetic control: a weighted mix of monitors in cities without a zone that tracks the treated monitor before the zone.
 - **Checks.** Simulation with a known effect, placebo sites and dates, leave-one-control-out, and the published Birmingham study.
-- **Next.** A harder simulation and placebo calibration, then all zones: synthetic control with a difference-in-differences cross-check, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
+- **Method test.** 8,000 simulated zones with noise copied from real monitors (persistent, shared national patterns, real data gaps), run through the same code as the real zones: estimates unbiased, 95% intervals cover the true effect 97-98% of the time, false alarms 2-3%. A single zone can reliably detect cuts of about 3 µg/m³ or more.
+- **Next.** Placebo calibration on real control sites, then all zones: synthetic control with a difference-in-differences cross-check, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
 
 ## Running locally
 Needs [uv](https://docs.astral.sh/uv/) and Docker.

@@ -167,7 +167,8 @@ def fill_from_other_donors(
     for j, name in enumerate(panel.columns):
         # the others' common movement: leave series j out of the mean
         own = np.where(observed[:, j], centred[:, j], 0.0)
-        others = (total - own) / (count - observed[:, j])
+        with np.errstate(invalid="ignore", divide="ignore"):  # weeks with no other donor
+            others = (total - own) / (count - observed[:, j])
         n_filled = 0
         for start, length in _missing_runs(~observed[:, j]):
             if length > max_gap:
@@ -212,29 +213,26 @@ def eligible_donors(
     return donors, dropped, n_filled
 
 
-def zone_panel(engine: Engine, zone_id: str, start_kind: str = "charging_start") -> ZonePanel:
-    """Assemble a zone's design (see module docstring)."""
-    if start_kind not in ("charging_start", "decision_date"):
-        raise ValueError("start_kind must be charging_start or decision_date")
-    with engine.connect() as conn:
-        zone = conn.execute(ZONE, {"zone_id": zone_id}).mappings().one()
-    weeks = calendar()
-    start_date = zone[start_kind]
+def build_panel(
+    zone_id: str,
+    start_kind: str,
+    start_date: dt.date,
+    weeks: pd.DatetimeIndex,
+    monitors: pd.DataFrame,
+    controls: pd.DataFrame,
+    cities: pd.Series,
+) -> ZonePanel:
+    """The design from weekly series (weeks x monitors, weeks x control sites) and
+    each control site's city: no database, so the simulation uses exactly this too."""
     try:
         pre_first, pre_end, start = design_weeks(start_date, weeks)
     except ValueError as e:
         raise ValueError(f"{zone_id} ({start_kind} {start_date}): {e}") from e
-    monitors = _weekly(engine, zone_id, "inside", weeks)
     if monitors.empty:
         raise ValueError(f"{zone_id}: no inside monitor with a normalised series")
     treated = common_level_average(monitors, slice(pre_first, pre_end))
     if pre_end < start:  # the week containing the start date: in neither period
         treated[pre_end:start] = np.nan
-    with engine.connect() as conn:
-        cities = pd.read_sql(CONTROL_CITIES, conn).set_index("name")["city"]
-    controls = pd.concat(
-        [_weekly(engine, city, "control", weeks) for city in sorted(set(cities))], axis=1
-    )
     donors, dropped, n_filled = eligible_donors(
         controls, slice(pre_first, pre_end), slice(start, len(weeks)), slice(pre_first, None)
     )
@@ -252,3 +250,26 @@ def zone_panel(engine: Engine, zone_id: str, start_kind: str = "charging_start")
         dropped_donors=dropped,
         donor_filled_weeks=n_filled,
     )
+
+
+def control_series(engine: Engine) -> tuple[pd.DataFrame, pd.Series]:
+    """(weeks x control sites, normalised NO2; each site's city)."""
+    weeks = calendar()
+    with engine.connect() as conn:
+        cities = pd.read_sql(CONTROL_CITIES, conn).set_index("name")["city"]
+    controls = pd.concat(
+        [_weekly(engine, city, "control", weeks) for city in sorted(set(cities))], axis=1
+    )
+    return controls, cities
+
+
+def zone_panel(engine: Engine, zone_id: str, start_kind: str = "charging_start") -> ZonePanel:
+    """Assemble a zone's design from the database (see module docstring)."""
+    if start_kind not in ("charging_start", "decision_date"):
+        raise ValueError("start_kind must be charging_start or decision_date")
+    with engine.connect() as conn:
+        zone = conn.execute(ZONE, {"zone_id": zone_id}).mappings().one()
+    weeks = calendar()
+    monitors = _weekly(engine, zone_id, "inside", weeks)
+    controls, cities = control_series(engine)
+    return build_panel(zone_id, start_kind, zone[start_kind], weeks, monitors, controls, cities)

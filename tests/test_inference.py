@@ -68,15 +68,27 @@ def test_missing_treated_weeks_are_left_out_and_donor_gaps_refused() -> None:
 
 
 def test_p_value_and_interval_from_the_scaled_placebo_effects() -> None:
-    placebos = [inf.Placebo("space", str(k), effect=k, rmspe_pre=1.0) for k in (-2, -1, 0, 1, 2)]
-    out = inf.placebo_inference(effect=3.0, rmspe_pre=1.0, placebos=placebos)
-    assert out.p == pytest.approx(1 / 6)  # only the real one is as extreme
-    assert out.n_placebos == 5
-    q = np.quantile([-2, -1, 0, 1, 2], [0.975, 0.025])
-    assert (out.lower, out.upper) == pytest.approx((3 - q[0], 3 - q[1]))
-    # a poorly fitting placebo (large RMSPE) counts by its scaled effect, not its raw gap
-    noisy = [*placebos, inf.Placebo("space", "noisy", effect=6.0, rmspe_pre=10.0)]
-    assert inf.placebo_inference(3.0, 1.0, noisy).p == pytest.approx(1 / 7)
+    sizes = np.arange(1, 40) / 10  # 39 placebos, |s| = 0.1 .. 3.9
+    placebos = [inf.Placebo("space", str(k), effect=(-1) ** k * v, rmspe_pre=1.0)
+                for k, v in enumerate(sizes)]  # fmt: skip
+    out = inf.placebo_inference(effect=3.0, rmspe_pre=2.0, placebos=placebos)
+    assert out.p == pytest.approx((1 + 25) / 40)  # |s| = 1.5: 25 placebos (1.5-3.9) as large
+    # k = ceil(40 * 0.95) = 38: the 38th smallest |s| is 3.8, times RMSPE 2
+    assert (out.lower, out.upper) == pytest.approx((3 - 7.6, 3 + 7.6))
+    assert out.n_placebos == 39
+
+
+def test_a_poorly_fitting_placebo_counts_by_its_scaled_effect() -> None:
+    placebos = [inf.Placebo("space", str(k), effect=k / 10, rmspe_pre=1.0) for k in range(39)]
+    base = inf.placebo_inference(5.0, 1.0, placebos)
+    noisy = [*placebos[:-1], inf.Placebo("space", "noisy", effect=40.0, rmspe_pre=20.0)]
+    assert inf.placebo_inference(5.0, 1.0, noisy).p == base.p == pytest.approx(1 / 40)
+
+
+def test_too_few_placebos_give_an_infinite_interval() -> None:
+    placebos = [inf.Placebo("space", str(k), effect=k, rmspe_pre=1.0) for k in range(5)]
+    out = inf.placebo_inference(3.0, 1.0, placebos)
+    assert np.isinf(out.lower) and np.isinf(out.upper)
 
 
 def test_placebos_in_space_use_every_donor_once() -> None:

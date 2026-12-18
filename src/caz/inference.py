@@ -10,7 +10,12 @@ Design (docs/DECISIONS.md 2026-12-15 and 2026-12-17):
     in time: the treated unit itself, with fake start dates before the real one
     (same pre-period rules, fake post-period ending before the real start).
 - p-value: share of placebos with |s_k| >= |s| (counting the real one).
-  Interval: effect - RMSPE_pre * (97.5% and 2.5% quantiles of the placebo s).
+  Interval: effect +- RMSPE_pre * q, with q the ceil((n+1)(1-alpha))-th smallest
+  |s_k| of the n placebos: the effects this test would not reject (valid when the
+  placebos and the real unit are exchangeable; infinite if n < 1/alpha - 1).
+  A first version used interpolated 2.5/97.5% quantiles of the signed s; it was
+  inconsistent with the p-value and covered only 88-91% in the simulation
+  (2026-12-17).
 - Donor dependence: leave-one-site-out and leave-one-city-out ranges, largest
   weight, effective number of donors 1/sum(w^2), and a "fragile" flag.
 All functions work on arrays: periods on the last axis, donors on the first.
@@ -108,15 +113,17 @@ def placebos_in_time(
 def placebo_inference(
     effect: float, rmspe_pre: float, placebos: list[Placebo], alpha: float = ALPHA
 ) -> Inference:
-    """p-value and interval from the placebos' scaled effects (see module docstring)."""
+    """p-value and symmetric interval from the placebos' |scaled effects| (see module
+    docstring)."""
     if not placebos:
         raise ValueError("no placebos")
-    s = np.array([p.scaled for p in placebos])
-    scaled = effect / rmspe_pre
-    p_value = (1 + int(np.sum(np.abs(s) >= abs(scaled)))) / (len(s) + 1)
-    lower = effect - rmspe_pre * float(np.quantile(s, 1 - alpha / 2))
-    upper = effect - rmspe_pre * float(np.quantile(s, alpha / 2))
-    return Inference(effect, rmspe_pre, p_value, lower, upper, len(s))
+    size = np.sort(np.abs([p.scaled for p in placebos]))
+    n = len(size)
+    p_value = (1 + int(np.sum(size >= abs(effect / rmspe_pre)))) / (n + 1)
+    # the ceil((n+1)(1-alpha))-th smallest |s|: the test's cut-off, no interpolation
+    k = int(np.ceil((n + 1) * (1 - alpha)))
+    half = rmspe_pre * (float(size[k - 1]) if k <= n else np.inf)
+    return Inference(effect, rmspe_pre, p_value, effect - half, effect + half, n)
 
 
 @dataclass
