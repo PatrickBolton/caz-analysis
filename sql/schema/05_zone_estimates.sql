@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS model.zone_fits (
     run_id           bigint NOT NULL REFERENCES model.zone_runs ON DELETE CASCADE,
     zone_id          text NOT NULL,
     unit             text NOT NULL,  -- 'zone' (average of inside monitors) or a monitor
+    location         text NOT NULL DEFAULT 'inside'
+                     CHECK (location IN ('inside', 'edge', 'outside')),
     specification    text NOT NULL,  -- main, plain, did, log, no_covid, anticipation, ...
     status           text NOT NULL CHECK (status IN ('done', 'skipped')),
     detail           text,           -- why skipped
@@ -93,6 +95,10 @@ CREATE TABLE IF NOT EXISTS model.zone_estimates (
     UNIQUE (fit_id, window_name)
 );
 
+-- Added 2026-12-18 to tables created before the spillover fits.
+ALTER TABLE model.zone_fits ADD COLUMN IF NOT EXISTS location text NOT NULL DEFAULT 'inside'
+    CHECK (location IN ('inside', 'edge', 'outside'));
+
 -- Added 2026-12-18 to tables created before the method-disagreement flag.
 ALTER TABLE model.zone_estimates
     ADD COLUMN IF NOT EXISTS plain_effect double precision,
@@ -119,7 +125,7 @@ SELECT r.label, f.zone_id, f.unit, f.specification, f.method, f.start_kind, e.wi
        e.p_value, e.n_placebos, f.rmspe_pre, f.n_donors, f.j_eff, f.max_weight_donor,
        e.fragile, e.most_influential, f.shift_flagged, f.shift_size, f.shift_week,
        f.n_pre_weeks, f.n_post_weeks, e.n_weeks, e.plain_effect, e.method_gap,
-       e.method_disagrees
+       e.method_disagrees, f.location
 FROM model.zone_runs r
 JOIN model.zone_fits f USING (run_id)
 LEFT JOIN model.zone_estimates e USING (fit_id);

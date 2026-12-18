@@ -56,11 +56,17 @@ def main() -> None:
     results.to_csv(OUT / "results.csv", index=False)
     done = results[results["status"] == "done"]
     pd.set_option("display.width", 250, "display.max_colwidth", 60, "display.max_rows", 200)
-    zones = done[(done["unit"] == "zone") & (done["specification"] == "main")]
+    zones = done[(done["unit"] == "zone") & (done["specification"] == "main")]  # inside
     print("Main estimates (zone average, augmented synthetic control):")
     print(table(zones).droplevel(["unit", "specification"]).to_string())
+    inside = done["location"] == "inside"
     print("\nPer monitor (main specification):")
-    print(table(done[(done["unit"] != "zone")]).droplevel("specification").to_string())
+    print(table(done[(done["unit"] != "zone") & inside]).droplevel("specification").to_string())
+    for ring, label in (("edge", "edge, within 1 km"), ("outside", "outside, 1-5 km")):
+        ring_rows = done[done["location"] == ring]
+        if len(ring_rows):
+            print(f"\nSpillover monitors ({label}; main specification):")
+            print(table(ring_rows).droplevel("specification").to_string())
     print("\nSensitivity (zone average):")
     sens = done[(done["unit"] == "zone") & (done["specification"] != "main")]
     print(table(sens).droplevel("unit").to_string())

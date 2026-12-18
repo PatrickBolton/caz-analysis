@@ -31,7 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "processed" / "zones"
 CALIBRATION = ROOT / "data" / "processed" / "calibration" / "results.csv"
 FIT_COLUMNS = [
-    "zone_id", "unit", "specification", "status", "n_pre_weeks", "n_post_weeks", "n_monitors",
+    "zone_id", "unit", "location", "specification", "status", "n_pre_weeks", "n_post_weeks",
+    "n_monitors",
     "n_donors", "n_donor_cities", "donor_weeks_filled", "rmspe_pre", "lambda", "j_eff",
     "max_weight", "max_weight_donor", "shift_flagged", "shift_size", "shift_week",
     "shift_threshold", "detail",
@@ -64,7 +65,7 @@ def diagnostics(results: list[zr.FitResult]) -> tuple[pd.DataFrame, pd.DataFrame
     """Per fit, and per fit and window, the quantities that reveal no effect."""
     fits = pd.DataFrame([r.fit for r in results]).reindex(columns=FIT_COLUMNS)
     windows = pd.DataFrame([
-        {"zone_id": r.fit["zone_id"], "unit": r.fit["unit"],
+        {"zone_id": r.fit["zone_id"], "unit": r.fit["unit"], "location": r.fit["location"],
          "specification": r.fit["specification"], "window": e["window_name"],
          "status": e["status"], "n_weeks": e.get("n_weeks"), "n_placebos": e.get("n_placebos"),
          "fragile": e.get("fragile"), "most_influential": e.get("most_influential"),

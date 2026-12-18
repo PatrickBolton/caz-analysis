@@ -94,3 +94,27 @@ def test_validation_refuses_an_effect_outside_its_interval(data) -> None:
     result.estimates[0]["effect"] = result.estimates[0]["upper_95"] + 1
     with pytest.raises(Exception, match="outside its interval"):
         zr.validate(result)
+
+
+def test_ring_monitors_are_main_jobs_with_their_location(data) -> None:
+    zone, _, _ = data
+    ringed = zr.ZoneInput("glasgow", zone.charging_start, zone.decision_date, zone.monitors,
+                          {"edge": zone.monitors[["m0"]], "outside": zone.monitors})  # fmt: skip
+    rings = [(j.spec.name, j.unit, j.location) for j in zr.jobs([ringed])
+             if j.location != "inside"]  # fmt: skip
+    assert rings == [("main", "m0", "edge"), ("main", "m0", "outside"), ("main", "m1", "outside")]
+
+
+def test_a_ring_monitor_is_fitted_or_skipped_by_its_pre_period_data(data) -> None:
+    zone, controls, cities = data
+    gappy = zone.monitors[["m1"]].copy()
+    start = zone.monitors.index.get_loc(pd.Timestamp(zone.charging_start))
+    gappy.iloc[start - 150 : start - 50] = np.nan  # 100 of 260 pre weeks missing
+    ringed = zr.ZoneInput("glasgow", zone.charging_start, zone.decision_date, zone.monitors,
+                          {"edge": zone.monitors[["m0"]], "outside": gappy})  # fmt: skip
+    main = zr.SPECIFICATIONS[0]
+    done = zr.fit_job(zr.Job(ringed, main, "m0", "edge"), controls, cities)
+    skipped = zr.fit_job(zr.Job(ringed, main, "m1", "outside"), controls, cities)
+    assert done.fit["status"] == "done" and done.fit["location"] == "edge"
+    assert done.fit["n_monitors"] == 1 and len(done.estimates) == 3
+    assert skipped.fit["status"] == "skipped" and "fewer than 75%" in skipped.fit["detail"]

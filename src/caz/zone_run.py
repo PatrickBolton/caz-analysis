@@ -10,6 +10,10 @@ Specifications (DECISIONS.md 2026-12-17 and 2026-12-18):
   reaches further back);
 - anticipation: main with the start at the council's decision date;
 - without_EDNS: Edinburgh without St John's Road, whose level fell for good in 2020.
+Spillover (DECISIONS.md 2026-12-18): under the main specification each monitor at the
+edge (within 1 km outside the boundary) or outside (1-5 km) is also fitted on its own,
+stored with its location; it needs RING_MIN_PRE_SHARE of its pre-period weeks (the
+calibration's rule for single sites) and, as every estimate, half of each window.
 Windows: year 1, year 2 (if reached), all post weeks. Each fit is one job; jobs share
 nothing, so they run in parallel.
 
@@ -38,6 +42,8 @@ from caz.synth import demean, fit_demeaned
 from caz.zone_effects import DEFAULT_METHOD, NoEstimateError, estimate
 
 EDINBURGH_STEP_MONITOR = "AURN EDNS"
+RINGS = ("edge", "outside")
+RING_MIN_PRE_SHARE = 0.75  # as caz.calibration.TREATED_MIN_PRE_SHARE for single sites
 
 
 @dataclass(frozen=True)
@@ -73,6 +79,7 @@ class ZoneInput:
     charging_start: dt.date
     decision_date: dt.date
     monitors: pd.DataFrame  # weeks x inside monitors, normalised NO2
+    rings: dict[str, pd.DataFrame] = field(default_factory=dict)  # edge / outside monitors
 
 
 @dataclass
@@ -80,6 +87,7 @@ class Job:
     zone: ZoneInput
     spec: Specification
     unit: str  # "zone" or a monitor name
+    location: str = "inside"  # "inside", "edge" or "outside"
 
 
 @dataclass
@@ -101,12 +109,18 @@ def jobs(zones: list[ZoneInput], specs: tuple[Specification, ...] = SPECIFICATIO
             out.append(Job(zone, spec, "zone"))
             if spec.per_monitor and zone.monitors.shape[1] > 1:
                 out += [Job(zone, spec, name) for name in zone.monitors.columns]
+            if spec.per_monitor:  # spillover: every edge and outside monitor on its own
+                out += [Job(zone, spec, name, ring) for ring in RINGS
+                        for name in zone.rings.get(ring, pd.DataFrame()).columns]  # fmt: skip
     return out
 
 
 def _inputs(job: Job, controls: pd.DataFrame) -> tuple:
     """(weeks, monitors, controls) for the job's specification."""
-    monitors = job.zone.monitors
+    if job.location == "inside":
+        monitors = job.zone.monitors
+    else:
+        monitors = job.zone.rings[job.location]
     if job.unit != "zone":
         monitors = monitors[[job.unit]]
     monitors = monitors.drop(columns=list(job.spec.drop_monitors), errors="ignore")
@@ -132,8 +146,9 @@ def fit_job(
     spec = job.spec
     start_date = getattr(job.zone, spec.start_kind)
     fit_row = {
-        "zone_id": job.zone.zone_id, "unit": job.unit, "specification": spec.name,
-        "method": spec.method, "start_kind": spec.start_kind, "start_date": start_date,
+        "zone_id": job.zone.zone_id, "unit": job.unit, "location": job.location,
+        "specification": spec.name, "method": spec.method, "start_kind": spec.start_kind,
+        "start_date": start_date,
     }  # fmt: skip
     weeks, monitors, ctrl = _inputs(job, controls)
     try:
@@ -141,6 +156,12 @@ def fit_job(
                                ctrl, cities)  # fmt: skip
     except ValueError as e:
         return FitResult(fit_row | {"status": "skipped", "detail": str(e)})
+    if job.location != "inside":
+        y1, _ = panel.design_arrays()
+        share = float(np.mean(~np.isnan(y1[: panel.t0])))
+        if share < RING_MIN_PRE_SHARE:
+            detail = f"{share:.0%} of the pre-period weeks, fewer than {RING_MIN_PRE_SHARE:.0%}"
+            return FitResult(fit_row | {"status": "skipped", "detail": detail})
     result = FitResult(fit_row)
     first = None
     compare = spec.method == "augmented" and not spec.log  # thresholds are in ug/m3
@@ -325,6 +346,7 @@ def settings(method_gap: dict[str, float] | None = None) -> dict:
         "treated_average": "weeks when all inside monitors report",
         "fragile_augmented": "leave-one-out shift only; j_eff from the plain SCM weights",
         "calibration_failed": sorted(CALIBRATION_FAILED),
+        "rings": list(RINGS), "ring_min_pre_share": RING_MIN_PRE_SHARE,
         "method_gap_thresholds": method_gap,
         "method_gap": "augmented vs plain SCM on the same panel; flag above the 95th "
                       "percentile of |difference| at the calibration's fake zones",
@@ -393,5 +415,7 @@ def zone_inputs(engine: Engine) -> list[ZoneInput]:
     for z in zones:
         monitors = zp._weekly(engine, z["zone_id"], "inside", weeks)
         if monitors.shape[1] > 0:
-            out.append(ZoneInput(z["zone_id"], z["charging_start"], z["decision_date"], monitors))
+            rings = {ring: zp._weekly(engine, z["zone_id"], ring, weeks) for ring in RINGS}
+            out.append(ZoneInput(z["zone_id"], z["charging_start"], z["decision_date"], monitors,
+                                 rings))  # fmt: skip
     return out

@@ -49,7 +49,8 @@ plt.rcParams.update({
 })  # fmt: skip
 
 ESTIMATES = text("""
-    SELECT f.fit_id, f.zone_id, f.unit, f.specification, f.start_date, f.first_post_week,
+    SELECT f.fit_id, f.zone_id, f.unit, f.location, f.specification, f.start_date,
+           f.first_post_week,
            f.n_post_weeks, f.shift_flagged, e.estimate_id, e.window_name, e.effect,
            e.lower_95, e.upper_95, e.p_value, e.fragile, e.n_placebos, f.rmspe_pre,
            e.method_disagrees
@@ -252,6 +253,7 @@ def placebos(est: pd.DataFrame, plc: pd.DataFrame, zones: list[str]) -> plt.Figu
 
 def monitors(est: pd.DataFrame) -> plt.Figure:
     main = est[est["specification"] == "main"]
+    main = main[main["location"] == "inside"]  # spillover monitors are not inside ones
     multi = sorted(set(main.loc[main["unit"] != "zone", "zone_id"]),
                    key=lambda z: main.loc[main["zone_id"] == z, "start_date"].iloc[0])  # fmt: skip
     rows = main[main["zone_id"].isin(multi) & main["window_name"].isin(["year1", "all"])]
