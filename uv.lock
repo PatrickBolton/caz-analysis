@@ -285,9 +285,11 @@ version = "0.1.0"
 source = { editable = "." }
 default-groups = ["dev", "notebooks"]
 dependencies = [
+    { name = "numba" },
     { name = "pandas" },
     { name = "pandera" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pymc" },
     { name = "rdata" },
     { name = "requests" },
     { name = "scikit-learn" },
@@ -298,7 +300,6 @@ dependencies = [
 [package.dev-dependencies]
 crosscheck = [
     { name = "causalpy" },
-    { name = "numba" },
     { name = "pysyncon" },
 ]
 dev = [
@@ -314,9 +315,11 @@ notebooks = [
 
 [package.metadata]
 requires-dist = [
+    { name = "numba", specifier = ">=0.68" },
     { name = "pandas", specifier = ">=3.1.1" },
     { name = "pandera", specifier = ">=0.36.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
+    { name = "pymc", specifier = ">=5.28.5" },
     { name = "rdata", specifier = ">=1.1.0" },
     { name = "requests", specifier = ">=2.34.2" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
@@ -327,7 +330,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 crosscheck = [
     { name = "causalpy", specifier = ">=0.9.0" },
-    { name = "numba", specifier = ">=0.68" },
     { name = "pysyncon", specifier = ">=1.7.0" },
 ]
 dev = [
