@@ -9,9 +9,11 @@ Design rules (docs/DECISIONS.md 2026-12-15 and 2026-12-17):
   3 years (156 weeks).
 - Post windows: year 1 (weeks 0-51), year 2 (52-103, if the data reach it), and
   all post weeks to the end of 2025.
-- Treated unit: the average of the zone's inside monitors. Each monitor is first
-  put on a common level (its pre-period mean subtracted, the average of those means
-  added back), so a week where one monitor is missing does not jump.
+- Treated unit: the average of the zone's inside monitors, in weeks when all of them
+  report (other weeks count as missing), so the average never changes make-up
+  (2026-12-18: Tyneside's roadside monitors were missing half of 2018). Each monitor is
+  first put on a common level (its pre-period mean subtracted, the average of those
+  means added back).
 - Donors: monitors in the control cities with at least 90% valid weeks in both the
   pre- and post-period and no gap longer than 13 weeks; gaps are filled from the
   other donors' movements (fill_from_other_donors), counted per donor.
@@ -35,6 +37,8 @@ MAX_DONOR_GAP = 13  # weeks; longer gaps exclude a donor
 GAP_REFERENCE_WEEKS = 8  # valid weeks each side of a gap that set the filled level
 YEAR = 52
 LABEL = "main"  # deweathering run (model.deweather_runs.label)
+COVID_WEEKS = (dt.date(2020, 3, 23), dt.date(2021, 8, 8))  # UK lockdown to Scotland's
+# move beyond level 0 (England's last step was 19 July 2021); no real post window overlaps
 
 
 def calendar() -> pd.DatetimeIndex:
@@ -140,10 +144,17 @@ def _weekly(engine: Engine, area_id: str, location: str, weeks: pd.DatetimeIndex
 
 
 def common_level_average(monitors: pd.DataFrame, pre: slice) -> np.ndarray:
-    """Mean across monitors after putting each on the monitors' average pre-period level."""
+    """Mean across monitors after putting each on the monitors' average pre-period level;
+    missing in any week where a monitor is missing (no change of make-up)."""
     means = monitors.iloc[pre].mean()
     shifted = monitors - means + means.mean()
-    return shifted.mean(axis=1, skipna=True).to_numpy(copy=True)
+    return shifted.mean(axis=1, skipna=False).to_numpy(copy=True)
+
+
+def covid_mask(weeks: pd.DatetimeIndex) -> np.ndarray:
+    """True for weeks within COVID_WEEKS."""
+    first, last = (pd.Timestamp(d) for d in COVID_WEEKS)
+    return np.asarray((weeks >= first) & (weeks <= last))
 
 
 def fill_from_other_donors(

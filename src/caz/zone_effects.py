@@ -10,7 +10,7 @@ import numpy as np
 
 from caz import inference as inf
 from caz.synth import DemeanedFit, fit_demeaned
-from caz.zone_panel import MAX_PRE_WEEKS, MIN_PRE_WEEKS, ZonePanel
+from caz.zone_panel import MAX_PRE_WEEKS, MIN_PRE_WEEKS, ZonePanel, covid_mask
 
 DEFAULT_METHOD = "augmented"  # by the augmentation rule (DECISIONS.md 2026-12-18)
 MIN_WINDOW_SHARE = 0.5  # an estimate needs the treated series in half the window's weeks
@@ -58,6 +58,7 @@ def estimate(
     placebos += inf.placebos_in_time(
         panel.treated, panel.donors.to_numpy().T, panel.start, offsets,
         min_pre=MIN_PRE_WEEKS, max_pre=MAX_PRE_WEEKS, method=method,
+        exclude=covid_mask(panel.weeks),
     )  # fmt: skip
     result = inf.placebo_inference(fit.effect(mask), fit.rmspe_pre, placebos)
     dep = None

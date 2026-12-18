@@ -126,6 +126,7 @@ def placebos_in_time(
     max_pre: int,
     method: str = "scm",
     step: int = TIME_PLACEBO_STEP,
+    exclude: np.ndarray | None = None,
 ) -> list[Placebo]:
     """The treated unit with fake start dates, on the whole calendar.
 
@@ -135,11 +136,15 @@ def placebos_in_time(
     e.g. (0, 51) for year 1. A fake start f needs at least `min_pre` periods before it
     (at most `max_pre` are used) and its window must end before the real start.
     Fake starts are `step` periods apart, counting back from the latest possible.
+    `exclude` (T,) bool: fake starts whose window overlaps these periods are skipped
+    (e.g. the COVID lockdown, which no real window contains; 2026-12-18).
     """
     first, last = window
     out = []
     latest = start - (last + 1)  # the fake window ends just before the real start
     for f in range(latest, min_pre - 1, -step):
+        if exclude is not None and exclude[f + first : f + last + 1].any():
+            continue
         lo = max(0, f - max_pre)
         span = slice(lo, f + last + 1)
         donors = y0[:, span]
@@ -201,13 +206,18 @@ def donor_dependence(
     leave-one-city-out drops all donors of a city. Fragile: dropping one site or
     city moves the effect by more than FRAGILE_SHIFT x the interval width, or the
     effective number of donors is below FRAGILE_J_EFF.
+
+    For "augmented", J_eff is that of the plain SCM weights the correction starts from
+    (negative weights make 1/sum(w^2) meaningless), and fragility rests on the
+    leave-one-out shift only (2026-12-18).
     """
     fit = fit_demeaned(y1, y0, t0, method)
     base = fit.effect(window)
     w = fit.weights
     top = int(np.argmax(np.abs(w)))
+    w_conc = fit_demeaned(y1, y0, t0, "scm").weights if method == "augmented" else w
     out = DonorDependence(max_weight=float(w[top]), max_weight_donor=labels[top],
-                          j_eff=float(1 / np.sum(w**2)))  # fmt: skip
+                          j_eff=float(1 / np.sum(w_conc**2)))  # fmt: skip
 
     def without(drop: np.ndarray) -> float:
         keep = ~drop
@@ -228,5 +238,6 @@ def donor_dependence(
     if shifts:
         out.most_influential = max(shifts, key=shifts.get)
         out.max_shift = shifts[out.most_influential]
-    out.fragile = out.max_shift > FRAGILE_SHIFT * interval_width or out.j_eff < FRAGILE_J_EFF
+    concentrated = method != "augmented" and out.j_eff < FRAGILE_J_EFF
+    out.fragile = out.max_shift > FRAGILE_SHIFT * interval_width or concentrated
     return out

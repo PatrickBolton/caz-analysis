@@ -39,12 +39,21 @@ def test_a_pre_period_under_three_years_is_refused() -> None:
         zp.design_weeks(dt.date(2018, 11, 21), WEEKS)  # Sheffield's decision date
 
 
-def test_common_level_average_does_not_jump_when_a_monitor_is_missing() -> None:
+def test_common_level_average_needs_every_monitor() -> None:
     weeks = pd.RangeIndex(6)
-    monitors = pd.DataFrame({"high": [50.0, 50, 50, 50, np.nan, 50],
+    monitors = pd.DataFrame({"high": [50.0, 52, 50, 50, np.nan, 50],
                              "low": [30.0, 30, 30, 30, 30, 30]}, index=weeks)  # fmt: skip
     avg = zp.common_level_average(monitors, slice(0, 4))
-    assert avg == pytest.approx([40.0] * 6)  # a plain mean would drop to 30 in week 4
+    # a plain mean would drop to 30 in week 4; a mean of what is there would mix in
+    # the low monitor's smaller swings, so week 4 is missing
+    assert np.isnan(avg[4])
+    assert avg[[0, 1, 2, 3, 5]] == pytest.approx([40.0, 41.0, 40.0, 40.0, 40.0])
+
+
+def test_covid_mask_marks_the_lockdown_weeks() -> None:
+    mask = zp.covid_mask(zp.calendar())
+    weeks = zp.calendar()[mask]
+    assert weeks[0] == pd.Timestamp("2020-03-23") and weeks[-1] == pd.Timestamp("2021-08-02")
 
 
 def seasonal_donors(n: int = 156, j: int = 6, seed: int = 0) -> pd.DataFrame:

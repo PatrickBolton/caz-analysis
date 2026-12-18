@@ -32,8 +32,6 @@ from caz import zone_panel as zp
 from caz.synth import demean
 from caz.zone_effects import DEFAULT_METHOD, NoEstimateError, estimate
 
-COVID_WEEKS = (dt.date(2020, 3, 23), dt.date(2021, 8, 8))  # UK lockdown to Scotland's
-# move beyond level 0 (England's last step was 19 July 2021)
 EDINBURGH_STEP_MONITOR = "AURN EDNS"
 
 
@@ -48,6 +46,10 @@ class Specification:
     drop_monitors: tuple[str, ...] = ()
     per_monitor: bool = False
 
+
+# (specification, window) pairs that failed the real-data calibration (coverage of zero
+# below 0.92; DECISIONS.md 2026-12-18): reported, flagged, not used for conclusions
+CALIBRATION_FAILED = {("plain", "year2"), ("plain", "all")}
 
 SPECIFICATIONS = (
     Specification("main", per_monitor=True),
@@ -105,8 +107,7 @@ def _inputs(job: Job, controls: pd.DataFrame) -> tuple:
     monitors = monitors.drop(columns=list(job.spec.drop_monitors), errors="ignore")
     weeks = monitors.index
     if job.spec.drop_covid:
-        first, last = (pd.Timestamp(d) for d in COVID_WEEKS)
-        keep = (weeks < first) | (weeks > last)
+        keep = ~zp.covid_mask(weeks)
         weeks, monitors, controls = weeks[keep], monitors[keep], controls[keep]
     if job.spec.log:
         monitors, controls = np.log(monitors), np.log(controls)
@@ -190,7 +191,8 @@ def _fit_summary(panel: zp.ZonePanel, est) -> dict:
         "n_donor_cities": len(set(panel.donor_cities)),
         "donor_weeks_filled": int(panel.donor_filled_weeks.sum()),
         "lambda": est.fit.lam, "rmspe_pre": est.fit.rmspe_pre,
-        "j_eff": float(1 / np.sum(w**2)), "max_weight": float(w[top]),
+        "j_eff": est.dependence.j_eff if est.dependence else float(1 / np.sum(w**2)),
+        "max_weight": float(w[top]),
         "max_weight_donor": panel.donors.columns[top],
         "shift_size": shift.size, "shift_week": span_weeks[shift.at].date(),
         "shift_threshold": shift.threshold, "shift_flagged": bool(shift.flagged),
@@ -290,7 +292,11 @@ def settings() -> dict:
         "min_pre_weeks": zp.MIN_PRE_WEEKS, "min_donor_share": zp.MIN_DONOR_SHARE,
         "max_donor_gap": zp.MAX_DONOR_GAP, "deweather_label": zp.LABEL,
         "fragile_shift": inf.FRAGILE_SHIFT, "fragile_j_eff": inf.FRAGILE_J_EFF,
-        "shift_quantile": inf.SHIFT_QUANTILE, "covid_weeks": [str(d) for d in COVID_WEEKS],
+        "shift_quantile": inf.SHIFT_QUANTILE, "covid_weeks": [str(d) for d in zp.COVID_WEEKS],
+        "time_placebos": "fake windows overlapping covid_weeks left out",
+        "treated_average": "weeks when all inside monitors report",
+        "fragile_augmented": "leave-one-out shift only; j_eff from the plain SCM weights",
+        "calibration_failed": sorted(CALIBRATION_FAILED),
     }  # fmt: skip
 
 

@@ -154,3 +154,28 @@ def test_level_shift_is_flagged_against_the_space_placebos() -> None:
     assert shift.flagged and shift.n_placebos == 20
     assert shift.threshold == pytest.approx(np.quantile(np.abs(sizes), 0.95))
     assert not inf.level_shift(np.zeros(200), 200, placebos).flagged
+
+
+def test_time_placebos_overlapping_excluded_periods_are_left_out() -> None:
+    y1, y0, _ = panel(effect=-3.0)
+    exclude = np.zeros(y1.shape[0], dtype=bool)
+    exclude[T0 - 40 : T0 - 35] = True
+    out = inf.placebos_in_time(y1, y0, start=T0, window=(0, 25), min_pre=52, max_pre=104,
+                               exclude=exclude)  # fmt: skip
+    every = inf.placebos_in_time(y1, y0, start=T0, window=(0, 25), min_pre=52, max_pre=104)
+    starts = {int(p.label) for p in out}
+    assert len(out) < len(every)
+    assert all(not exclude[s : s + 26].any() for s in starts)
+
+
+def test_augmented_fragility_ignores_negative_weight_concentration() -> None:
+    y1, y0, _ = panel(effect=-3.0)
+    window = np.zeros(y1.shape[0], dtype=bool)
+    window[T0:] = True
+    labels = [f"d{j}" for j in range(len(y0))]
+    cities = [f"c{j % 4}" for j in range(len(y0))]
+    aug = inf.donor_dependence(y1, y0, T0, window, labels, cities, 1e9, "augmented")
+    scm = inf.donor_dependence(y1, y0, T0, window, labels, cities, 1e9, "scm")
+    assert aug.j_eff == pytest.approx(scm.j_eff)  # from the plain SCM weights
+    assert not aug.fragile  # a huge interval: no leave-one-out shift counts
+    assert scm.fragile == (scm.j_eff < inf.FRAGILE_J_EFF)
