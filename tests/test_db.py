@@ -543,3 +543,29 @@ def test_pooled_run_is_stored_and_replaced(engine: Engine) -> None:
         fit = conn.execute(text("SELECT zones, priors FROM model.pooled_fits")).one()
     assert counts == (1, 1, 3, len(result["estimates"]))
     assert fit.zones == ["a", "b", "c"] and fit.priors["mu_sd"] == 5.0
+
+
+def test_spillover_run_is_stored_and_replaced(engine: Engine) -> None:
+    """A quick spillover fit stored twice under one label: the second replaces the first."""
+    from caz import pooling as pl
+    from caz import spillover as sp
+    from caz import spillover_run as sr
+
+    inputs = pd.DataFrame({
+        "zone_id": ["a", "a", "b"], "monitor": ["m1", "m2", "m3"],
+        "ring": pd.Categorical(["inside", "edge", "inside"], sp.RINGS),
+        "effect": [-1.0, -0.5, -2.0], "s_interval": [1.0, 1.2, 2.0],
+        "site_class": ["roadside", "background", "roadside"], "distance_m": [0, 300, 0],
+    })  # fmt: skip
+    result = sr.fit_version(inputs, sr.VERSIONS[0], pl.Sampling(draws=200, tune=200, chains=2))
+    for _ in range(2):
+        sr.store_run(engine, "test", "main", [result], git_commit="abc1234")
+    with engine.connect() as conn:
+        counts = conn.execute(text("""
+            SELECT (SELECT count(*) FROM model.spillover_runs),
+                   (SELECT count(*) FROM model.spillover_fits),
+                   (SELECT count(*) FROM model.spillover_inputs),
+                   (SELECT count(*) FROM model.spillover_estimates)
+        """)).one()  # fmt: skip
+        rho = conn.execute(text("SELECT rho_city FROM model.spillover_fits")).scalar_one()
+    assert counts == (1, 1, 3, len(result["estimates"])) and rho == 0.1
