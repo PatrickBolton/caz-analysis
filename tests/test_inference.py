@@ -126,3 +126,31 @@ def test_equal_weights_are_not_fragile() -> None:
     cities = [f"c{j}" for j in range(J)]
     dep = inf.donor_dependence(y1, y0, T0, POST, labels, cities, 5.0, method="did")
     assert dep.j_eff == pytest.approx(J) and len(dep.loo_site) == J and not dep.fragile
+
+
+def test_pre_gap_shift_finds_a_lasting_step() -> None:
+    rng = np.random.default_rng(0)
+    gap = rng.normal(0, 0.3, 300)
+    gap[120:260] -= 4.0  # a lasting step in the pre-period (t0 = 260)
+    gap[260:] += 9.0  # post-period values are ignored
+    size, at = inf.pre_gap_shift(gap, 260)
+    assert size == pytest.approx(-4.0, abs=0.2)
+    assert at == 120
+
+
+def test_pre_gap_shift_skips_gaps_and_needs_a_long_pre_period() -> None:
+    gap = np.r_[np.zeros(100), np.full(100, 2.0)]
+    gap[10:40] = np.nan
+    assert inf.pre_gap_shift(gap, 200)[0] == pytest.approx(2.0)
+    assert inf.pre_gap_shift(gap, 90) == (0.0, 0)  # under 2 x 52 periods
+
+
+def test_level_shift_is_flagged_against_the_space_placebos() -> None:
+    gap = np.r_[np.zeros(100), np.full(100, -3.0)]
+    sizes = np.linspace(-1, 1, 20)
+    placebos = [inf.Placebo("space", str(k), 0.0, 1.0, s) for k, s in enumerate(sizes)]
+    placebos.append(inf.Placebo("time", "5", 0.0, 1.0))  # time placebos have no shift
+    shift = inf.level_shift(gap, 200, placebos)
+    assert shift.flagged and shift.n_placebos == 20
+    assert shift.threshold == pytest.approx(np.quantile(np.abs(sizes), 0.95))
+    assert not inf.level_shift(np.zeros(200), 200, placebos).flagged

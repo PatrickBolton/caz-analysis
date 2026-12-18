@@ -188,7 +188,7 @@ def run_once(model: NoiseModel, scenario: str, effect: float, seed: int) -> dict
     panel = zp.build_panel("sim", "charging_start", weeks[start].date(), weeks, monitors,
                            controls, cities)  # fmt: skip
     try:
-        est = estimate(panel, "year1", dependence=scenario == "dominant_donor")
+        est = estimate(panel, "year1", "scm", dependence=scenario == "dominant_donor")
     except NoEstimateError:  # the treated monitor's gap pattern hides most of year 1
         return {"scenario": scenario, "true_effect": effect, "seed": seed, "start": start,
                 "estimated": False}  # fmt: skip

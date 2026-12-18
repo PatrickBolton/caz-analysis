@@ -18,6 +18,9 @@ Design (docs/DECISIONS.md 2026-12-15 and 2026-12-17):
   (2026-12-17).
 - Donor dependence: leave-one-site-out and leave-one-city-out ranges, largest
   weight, effective number of donors 1/sum(w^2), and a "fragile" flag.
+- Level-shift diagnostic (2026-12-18): the largest lasting shift in the pre-period
+  gap, against the same for the placebos in space. A flag only: the pre-period is
+  not trimmed, because shifts before a zone can be anticipation (DECISIONS.md).
 All functions work on arrays: periods on the last axis, donors on the first.
 """
 
@@ -31,6 +34,8 @@ ALPHA = 0.05
 TIME_PLACEBO_STEP = 13  # weeks between fake start dates: about one per quarter
 FRAGILE_SHIFT = 0.5  # fragile if one site or city moves the effect by > this x interval width
 FRAGILE_J_EFF = 3.0  # ... or fewer effective donors than this
+SHIFT_MIN_SIDE = 52  # periods each side of a candidate level shift
+SHIFT_QUANTILE = 0.95  # flag a shift larger than this quantile of the placebos'
 
 
 @dataclass
@@ -39,10 +44,51 @@ class Placebo:
     label: str  # donor name (space) or fake start index (time)
     effect: float
     rmspe_pre: float
+    pre_shift: float = float("nan")  # largest lasting pre-period gap shift (space only)
 
     @property
     def scaled(self) -> float:
         return self.effect / self.rmspe_pre
+
+
+@dataclass
+class LevelShift:
+    size: float  # mean pre-period gap after the shift minus before, units of y
+    at: int  # index (in the design span) of the first period after the shift
+    threshold: float  # SHIFT_QUANTILE quantile of the placebos' |size|
+    n_placebos: int
+
+    @property
+    def flagged(self) -> bool:
+        return abs(self.size) > self.threshold
+
+
+def pre_gap_shift(gap: np.ndarray, t0: int, min_side: int = SHIFT_MIN_SIDE) -> tuple[float, int]:
+    """Largest lasting level shift in the pre-period gap: over candidate periods b with
+    at least `min_side` periods each side, the mean gap from b to t0 minus the mean
+    before b (missing periods skipped; each side needs half its periods). Returns
+    (shift, b); (0.0, 0) if the pre-period is too short."""
+    d = gap[:t0]
+    ok = ~np.isnan(d)
+    b = np.arange(min_side, t0 - min_side + 1)
+    if len(b) == 0:
+        return 0.0, 0
+    cs, cn = np.cumsum(np.where(ok, d, 0.0)), np.cumsum(ok)
+    n_before, n_after = cn[b - 1], cn[-1] - cn[b - 1]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        shift = (cs[-1] - cs[b - 1]) / n_after - cs[b - 1] / n_before
+    shift[(n_before < min_side // 2) | (n_after < min_side // 2)] = 0.0
+    k = int(np.argmax(np.abs(shift)))
+    return float(shift[k]), int(b[k])
+
+
+def level_shift(gap: np.ndarray, t0: int, placebos: list["Placebo"]) -> LevelShift:
+    """The treated unit's pre-period gap shift against its placebos in space."""
+    size, at = pre_gap_shift(gap, t0)
+    null = np.abs([p.pre_shift for p in placebos if p.kind == "space"])
+    null = null[~np.isnan(null)]
+    threshold = float(np.quantile(null, SHIFT_QUANTILE)) if len(null) else np.inf
+    return LevelShift(size, at, threshold, len(null))
 
 
 @dataclass
@@ -66,7 +112,8 @@ def placebos_in_space(
     out = []
     for j, label in enumerate(labels):
         fit = fit_demeaned(y0[j], np.delete(y0, j, axis=0), t0, method)
-        out.append(Placebo("space", label, fit.effect(window), fit.rmspe_pre))
+        shift = pre_gap_shift(fit.gap, t0)[0]
+        out.append(Placebo("space", label, fit.effect(window), fit.rmspe_pre, shift))
     return out
 
 
