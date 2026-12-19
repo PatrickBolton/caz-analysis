@@ -1,0 +1,7 @@
+# Streamlit settings for the dashboard. The light theme is fixed because the chart colours
+# were validated against a light background (DECISIONS.md 2026-12-19).
+[theme]
+base = "light"
+
+[browser]
+gatherUsageStats = false
