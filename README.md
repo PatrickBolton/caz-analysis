@@ -4,7 +4,7 @@
 
 **Did the UK's Clean Air Zones clean the air, and which design works best?**
 
-> 🚧 **Work in progress.** Data pipeline complete; causal analysis under way. Numbers below are checks of the method, not findings.
+> 🚧 **Work in progress.** Data pipeline complete; all zones estimated and pooled, results under review before they are published here. Numbers below are checks of the method, not findings.
 
 Since 2021, seven English cities have introduced charging Clean Air Zones (Class B, C or D) and four Scottish cities Low Emission Zones. Existing evaluations study one city at a time, each with its own method, so their results cannot be compared. This project estimates every zone with one pipeline, and will turn the results into a decision tool for cities still considering a zone.
 
@@ -16,16 +16,17 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 |---|---|
 | 0. Feasibility: monitors per zone, zone boundaries | ✅ |
 | 1. Data pipeline: PostGIS, 10 million hourly values, validated and cleaned | ✅ |
-| 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; method tested on simulated data with realistic noise ✅; all zones ⏳ | 🔄 |
-| 3. Pooling across zones; Class C vs D | planned |
+| 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; method tested on simulated data with realistic noise ✅ and on real control sites ✅; all 9 zones ✅; code cross-checked ✅ | ✅ |
+| 3. Pooling across zones and Class C vs D ✅; spillover around zones ✅; both validated before the real fits; results under review | 🔄 |
 | 4. Scenario tool and dashboard | planned |
 | 5. AI assistant over the results | planned |
 
 ## What works today
 - `scripts/build_database.py` and `scripts/load_hourly.py` build the database and load the hourly data (resumable).
-- About 200 tests run in CI, including database tests against a throwaway Postgres.
+- About 280 tests run in CI, including database tests against a throwaway Postgres.
 - `scripts/replicate_liu2023.py` and `scripts/robustness_liu2023.py` repeat a published study and stress-test the result.
 - `scripts/deweather_sites.py` weather-normalises every study monitor (2016-2025) and stores the series in the database.
+- `scripts/run_zones.py`, `scripts/pool_zones.py` and `scripts/spillover_fit.py` estimate every zone, pool them and check for spillover, storing every fit and its diagnostics in the database.
 
 ## Findings so far
 - **The data are right.** Annual means recomputed from our 10 million hourly values match the networks' published statistics exactly.
@@ -38,7 +39,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 ## Known limitations
 - Most zones have only 1-3 monitors inside. Bath and Birmingham have none usable, so they are excluded; Bristol is the only English Class D zone analysed.
 - Councils' own monitors (diffusion tubes, monitors outside the national networks) are not yet included.
-- Results so far cover two Birmingham sites only.
+- A single zone reliably detects only cuts of about 4 µg/m³ or more (calibration above); pooling narrows this but does not remove it.
 
 ## Questions
 1. How much did each zone reduce NO2, after removing the effects of weather and national trends?
@@ -57,7 +58,9 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 - **Method test.** 8,000 simulated zones with noise copied from real monitors (persistent, shared national patterns, real data gaps), run through the same code as the real zones: estimates unbiased, 95% intervals cover the true effect 97-98% of the time, false alarms 2-3%. A single zone can reliably detect cuts of about 3 µg/m³ or more.
 - **Calibration on real data.** Each control site in turn played a zone that did nothing, at the real zones' start dates: 94-98% of the 95% intervals contain zero. Real data are noisier than the simulation, so a single zone reliably detects only cuts of about 4 µg/m³ or more; pooling across zones matters.
 - **Code cross-check.** On two zones, the plain and ridge-augmented synthetic control estimates are reproduced exactly by an independent package (pysyncon). A Bayesian version (CausalPy, PyMC) agrees at its posterior mode; its posterior mean differs by up to 0.3 µg/m³, as expected when most donor weights are zero.
-- **Next.** All zones: synthetic control with a difference-in-differences cross-check, effects by year since launch, anticipation, and Bayesian pooling of zones with few monitors.
+- **Pooling.** A Bayesian model (PyMC) combines the zones, each with its own calibrated uncertainty, and estimates whether zones that also charge cars do better. It was checked on simulated zones and on sets of control sites playing zones before being run on the real ones.
+- **Spillover.** Monitors up to 5 km outside each zone are estimated the same way, to see whether traffic, and pollution, moved to the zone's edge.
+- **Next.** Review of the results, then the scenario tool.
 
 ## Running locally
 Needs [uv](https://docs.astral.sh/uv/) and Docker.
