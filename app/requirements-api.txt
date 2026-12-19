@@ -1,0 +1,6 @@
+# Extra dependencies of the model service (caz.api), installed with requirements.txt in
+# the Docker image (Dockerfile). Versions pinned to uv.lock; checked by
+# tests/test_app_requirements.py.
+fastapi==0.168.3
+pydantic==2.14.4
+uvicorn==0.58.0

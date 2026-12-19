@@ -61,3 +61,27 @@ jobs:
       - name: Stop the database
         if: always()
         run: docker compose down -v
+
+  app:
+    # Build the app image (Dockerfile) and check that the dashboard and the model service
+    # start and answer, as `docker compose up` does on the developer's Mac. They read the
+    # committed results bundle; no database is needed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create .env from the example (compose.yaml reads it for the db service)
+        run: cp .env.example .env
+
+      - name: Build and start the dashboard and API
+        run: docker compose up -d --build --wait dashboard api
+
+      - name: Check both answer
+        run: |
+          curl -fsS http://127.0.0.1:8501/_stcore/health
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8000/zones | head -c 300
+
+      - name: Stop the services
+        if: always()
+        run: docker compose down

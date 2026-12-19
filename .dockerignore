@@ -1,0 +1,8 @@
+# Keep the build context small: the image needs only src/caz, app/, .streamlit/ and the
+# bundle (see Dockerfile). data/raw alone is ~600 MB.
+*
+!src/caz/
+!app/
+!.streamlit/
+!data/bundle/
+**/__pycache__

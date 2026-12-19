@@ -1,4 +1,9 @@
-# Local services for development. Start with:  docker compose up -d --wait
+# Local services. Start everything with:  docker compose up -d --wait
+#   db         Postgres + PostGIS for the pipeline (scripts/, docs/RUNNING.md)
+#   dashboard  http://localhost:8501 (Streamlit, reads the committed results bundle)
+#   api        http://localhost:8000/docs (FastAPI model service, same bundle)
+# The app services need no database. Start only them with:
+#   docker compose up -d --wait --build dashboard api
 # Settings come from .env (copy .env.example to .env first).
 services:
   db:
@@ -15,6 +20,31 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 2s
+      timeout: 5s
+      retries: 30
+
+  dashboard:
+    build: .
+    image: caz-app:local
+    ports:
+      - "127.0.0.1:8501:8501"  # reachable from this Mac only
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  api:
+    image: caz-app:local
+    depends_on:
+      dashboard:
+        condition: service_started  # the dashboard service builds the shared image
+    command: ["uvicorn", "caz.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"  # reachable from this Mac only
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
       timeout: 5s
       retries: 30
 

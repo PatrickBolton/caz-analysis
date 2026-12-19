@@ -4,7 +4,7 @@
 
 **Did the UK's Clean Air Zones clean the air, and which design works best?**
 
-> 🚧 **Work in progress.** All nine zones are estimated, pooled and checked for spillover; first results are in [RESULTS.md](RESULTS.md). Next: a scenario tool for cities still deciding.
+> 🚧 **Work in progress.** All nine zones are estimated, pooled and checked for spillover; first results are in [RESULTS.md](RESULTS.md). A dashboard with a scenario tool for cities still deciding runs locally (see [Try the app](#try-the-app)); a public link is next.
 
 Since 2021, seven English cities have introduced charging Clean Air Zones (Class B, C or D) and four Scottish cities Low Emission Zones. Existing evaluations study one city at a time, each with its own method, so their results cannot be compared. This project estimates every zone with one pipeline, and will turn the results into a decision tool for cities still considering a zone.
 
@@ -18,15 +18,16 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 | 1. Data pipeline: PostGIS, 10 million hourly values, validated and cleaned | ✅ |
 | 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; method tested on simulated data with realistic noise ✅ and on real control sites ✅; all 9 zones ✅; code cross-checked ✅ | ✅ |
 | 3. Pooling across zones and Class C vs D ✅; spillover around zones ✅; both validated before the real fits; results under review | 🔄 |
-| 4. Scenario tool and dashboard | planned |
+| 4. Results bundle ✅, scenario tool ✅, model service (FastAPI) ✅, dashboard (Streamlit) ✅, `docker compose up` ✅; public link next | 🔄 |
 | 5. AI assistant over the results | planned |
 
 ## What works today
 - `scripts/build_database.py` and `scripts/load_hourly.py` build the database and load the hourly data (resumable).
-- About 280 tests run in CI, including database tests against a throwaway Postgres.
+- About 310 tests run in CI, including database tests against a throwaway Postgres and a build of the app image.
 - `scripts/replicate_liu2023.py` and `scripts/robustness_liu2023.py` repeat a published study and stress-test the result.
 - `scripts/deweather_sites.py` weather-normalises every study monitor (2016-2025) and stores the series in the database.
 - `scripts/run_zones.py`, `scripts/pool_zones.py` and `scripts/spillover_fit.py` estimate every zone, pool them and check for spillover, storing every fit and its diagnostics in the database.
+- `scripts/export_bundle.py` exports the results bundle; `caz.api` (FastAPI) and the Streamlit dashboard serve it.
 
 ## Findings so far
 Full results, tables and figures: **[RESULTS.md](RESULTS.md)**. In brief (year 1 after charging, weather-normalised NO2, 95% intervals):
@@ -68,6 +69,23 @@ Full results, tables and figures: **[RESULTS.md](RESULTS.md)**. In brief (year 1
 - **Pooling.** A Bayesian model (PyMC) combines the zones, each with its own calibrated uncertainty, and estimates whether zones that also charge cars do better. It was checked on simulated zones and on sets of control sites playing zones before being run on the real ones.
 - **Spillover.** Monitors up to 5 km outside each zone are estimated the same way, to see whether traffic, and pollution, moved to the zone's edge.
 - **Next.** Review of the results, then the scenario tool.
+
+## Try the app
+The dashboard and the model service read a small results bundle committed in `data/bundle/` (exported from the database by `scripts/export_bundle.py`), so they need neither the database nor the raw data. Every number they show comes from the bundle, with its 95% interval.
+
+```bash
+docker compose up -d --wait --build dashboard api   # needs only Docker (and a .env, see below)
+# dashboard: http://localhost:8501    API docs: http://localhost:8000/docs
+```
+
+or, with uv:
+
+```bash
+uv run streamlit run app/streamlit_app.py           # dashboard
+uv run uvicorn caz.api:app --reload                 # model service, docs at /docs
+```
+
+Pages: a map of the zones and monitors; each zone against its synthetic control; all zones pooled and the class question (commercial vehicles only, or private cars too); a scenario tool for cities without a zone (predicted change for each class, and each monitor's expected level against the legal limit and the WHO 2021 levels); and a page on the methods and limits.
 
 ## Running locally
 Needs [uv](https://docs.astral.sh/uv/) and Docker.

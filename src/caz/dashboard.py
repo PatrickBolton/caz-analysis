@@ -2,7 +2,7 @@
 
 Pages: map of zones and monitors; one zone against its synthetic control; the pooled
 estimates and the class question; the scenario tool; about. Run from the project root:
-    uv run streamlit run streamlit_app.py
+    uv run streamlit run app/streamlit_app.py
 
 Wording rule (DECISIONS.md 2026-12-19): every number shown is read from the bundle through
 caz.app (none is typed into the text), and every effect is shown with its 95% interval.

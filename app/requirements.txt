@@ -1,0 +1,10 @@
+# Slim dependencies of the public dashboard (Streamlit Community Cloud reads this file
+# because it sits next to the entry file app/streamlit_app.py). Only what caz.dashboard,
+# caz.app and caz.scenario import; versions pinned to uv.lock. Checked by
+# tests/test_app_requirements.py: update the pins when uv.lock changes.
+altair==6.4.0
+numpy==2.5.4
+pandas==3.1.1
+pyarrow==26.0.1
+pydeck==0.9.4
+streamlit==1.68.0
