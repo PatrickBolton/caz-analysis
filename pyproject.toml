@@ -14,6 +14,7 @@ dependencies = [
     "pandas>=3.1.1",
     "pandera>=0.36.0",
     "psycopg[binary]>=3.3.9",
+    "pyarrow>=26.0.1",
     "pymc>=5.28.5",
     "rdata>=1.1.0",
     "requests>=2.34.2",
@@ -27,11 +28,17 @@ requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
+app = [
+    "fastapi>=0.168.3",
+    "streamlit>=1.68.0",
+    "uvicorn>=0.58.0",
+]
 crosscheck = [
     "causalpy>=0.9.0",
     "pysyncon>=1.7.0",
 ]
 dev = [
+    "httpx2>=2.18.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.4",
@@ -59,5 +66,5 @@ addopts = "-ra -m 'not db'"
 markers = ["db: needs the database container (docker compose up -d --wait)"]
 
 [tool.uv]
-# Plain `uv sync` installs both groups; CI skips the notebook group (--no-group notebooks).
-default-groups = ["dev", "notebooks"]
+# Plain `uv sync` installs these groups; CI skips the notebook group (--no-group notebooks).
+default-groups = ["dev", "notebooks", "app"]

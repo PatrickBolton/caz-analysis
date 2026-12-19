@@ -16,7 +16,11 @@ JAN_1_2023 = 1672531200.0  # 2023-01-01 00:00 UTC, in seconds since 1970
 def write_file(tmp_path: Path, table: dict, name: str = "X_2023") -> Path:
     """An .RData file shaped like openair's: a table named after the file."""
     path = tmp_path / f"{name}.RData"
-    rdata.write_rda(path, {name: pd.DataFrame(table)})
+    frame = pd.DataFrame(table)
+    # rdata cannot write pandas' Arrow-backed strings (the default once pyarrow is
+    # installed), so text columns are written as plain Python objects
+    text = frame.select_dtypes(include="string").columns
+    rdata.write_rda(path, {name: frame.astype(dict.fromkeys(text, object))})
     return path
 
 

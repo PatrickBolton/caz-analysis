@@ -1,0 +1,36 @@
+{
+  "zone_label": "main",
+  "pooled_label": "main",
+  "spillover_labels": [
+    "main",
+    "site_class"
+  ],
+  "draw_versions": [
+    "main",
+    "log"
+  ],
+  "sampling": {
+    "draws": 4000,
+    "tune": 2000,
+    "chains": 4,
+    "target_accept": 0.99,
+    "seed": 20261218,
+    "cores": null
+  },
+  "git_commit": "fec7bdc-dirty",
+  "created_utc": "2026-12-19T15:45:13+00:00",
+  "level_year": 2025,
+  "min_valid_days": 274,
+  "rows": {
+    "zones": 9,
+    "cities": 12,
+    "monitors": 140,
+    "zone_estimates": 248,
+    "zone_weeks": 3564,
+    "pooled_estimates": 145,
+    "spillover_estimates": 420,
+    "city_levels": 39,
+    "pooled_draws": 32000,
+    "boundaries": 9
+  }
+}
