@@ -11,6 +11,11 @@ share; e: the monitor's own deviation. Contrasts: edge - inside and outside - in
 Reading fixed in advance: displacement of traffic would make edge - inside positive; a
 city-wide benefit would make the edge and outside means negative too.
 
+Roadside against background (DECISIONS.md 2026-12-19): with `site_term`, the model adds
+beta * (not roadside)_m to tau_m (background and industrial monitors count as not roadside),
+so mu[ring] is the roadside mean of each ring and beta = not roadside - roadside. If a zone
+works by cutting traffic, roadside falls more, so beta > 0.
+
 Choices agreed before any pooled spillover result was seen: per-monitor estimates (main
 specification), s_m = 95% half-width / 1.96, same-city error correlation 0.1 (year 1) or
 0.15 (all weeks) measured from the calibration, 0.3 as a sensitivity; priors mu ~
@@ -26,6 +31,7 @@ import pymc as pm
 from sqlalchemy import Engine, text
 
 from caz import pooling as pl  # also sets PyTensor to compile with numba
+from caz import zone_panel as zp
 
 RINGS = ("inside", "edge", "outside")
 RHO_CITY = {"year1": 0.1, "all": 0.15}  # DECISIONS.md 2026-12-18 (same-city correlation)
@@ -96,6 +102,32 @@ def monitor_inputs(engine: Engine, label: str = "main", window: str = "year1") -
                 "distance_m", "method_disagrees", "shift_flagged"]]  # fmt: skip
 
 
+ZONE_STARTS = text("SELECT zone_id, charging_start FROM ref.zones")
+
+
+def pre_levels(engine: Engine, inputs: pd.DataFrame) -> pd.Series:
+    """Each monitor's mean weather-normalised NO2 over its zone's pre-period (the weeks the
+    synthetic control matched), for effects as a percentage of the monitor's own level."""
+    weeks = zp.calendar()
+    starts = pd.read_sql(ZONE_STARTS, engine).set_index("zone_id")["charging_start"]
+    levels = {}
+    for (zone, ring), group in inputs.groupby(["zone_id", "ring"], observed=True):
+        pre_first, pre_end, _ = zp.design_weeks(starts[zone], weeks)
+        wide = zp._weekly(engine, zone, str(ring), weeks)
+        for monitor in group["monitor"]:
+            levels[(zone, monitor)] = float(wide[monitor].iloc[pre_first:pre_end].mean())
+    keys = zip(inputs["zone_id"], inputs["monitor"], strict=True)
+    return pd.Series([levels[key] for key in keys], index=inputs.index)
+
+
+def not_roadside(site_class: pd.Series | np.ndarray) -> np.ndarray:
+    """1 for background and industrial monitors, 0 for roadside; every class must be known."""
+    classes = pd.Series(site_class)
+    if classes.isna().any():
+        raise ValueError("every monitor needs a site class for the site-type term")
+    return (classes != "roadside").to_numpy(dtype=float)
+
+
 # ---- model ----------------------------------------------------------------------------
 
 
@@ -112,8 +144,10 @@ def build_model(
     rings: np.ndarray,
     rho_city: float,
     priors: Priors = Priors(),  # noqa: B008 (frozen dataclass)
+    not_roadside: np.ndarray | None = None,
 ) -> pm.Model:
-    """The monitor-level model (see module docstring); rings are names from RINGS."""
+    """The monitor-level model (see module docstring); rings are names from RINGS. With
+    `not_roadside` (1/0 per monitor), the site-type term beta is added."""
     effect, s = np.asarray(effect, float), np.asarray(s, float)
     zones, rings = np.asarray(zones), np.asarray(rings, dtype=object)
     if not (effect.shape == s.shape == zones.shape == rings.shape) or (s <= 0).any():
@@ -123,6 +157,10 @@ def build_model(
     present = [r for r in RINGS if r in set(rings)]
     if "inside" not in present:
         raise ValueError("the contrasts need inside monitors")
+    if not_roadside is not None:
+        not_roadside = np.asarray(not_roadside, float)
+        if not_roadside.shape != effect.shape or len(set(not_roadside)) != 2:
+            raise ValueError("not_roadside must match the monitors and contain both types")
     ring_idx = np.array([present.index(r) for r in rings])
     zone_names, zone_idx = np.unique(zones, return_inverse=True)
     with pm.Model(coords={"ring": present, "zone": zone_names}) as model:
@@ -131,8 +169,12 @@ def build_model(
         sigma_monitor = pm.HalfNormal("sigma_monitor", priors.sigma_monitor_sd)
         u = pm.Normal("u", 0, 1, dims="zone")
         e = pm.Normal("e", 0, 1, shape=len(effect))
-        tau = pm.Deterministic("tau", mu[ring_idx] + sigma_zone * u[zone_idx]
-                               + sigma_monitor * e)  # fmt: skip
+        mean = mu[ring_idx]
+        if not_roadside is not None:
+            beta = pm.Normal("beta", 0, priors.mu_sd)
+            pm.Deterministic("background_minus_roadside", beta)
+            mean = mean + beta * not_roadside
+        tau = pm.Deterministic("tau", mean + sigma_zone * u[zone_idx] + sigma_monitor * e)
         for k, ring in enumerate(present):
             pm.Deterministic(f"mu_{ring}", mu[k])
             if ring != "inside":
@@ -148,11 +190,15 @@ def fit(
     s_column: str = "s_interval",
     priors: Priors = Priors(),  # noqa: B008
     sampling: pl.Sampling = pl.Sampling(),  # noqa: B008
+    site_term: bool = False,
 ) -> SpilloverFit:
-    """Sample the model for one row per monitor (zone_id, monitor, ring, effect, s)."""
+    """Sample the model for one row per monitor (zone_id, monitor, ring, effect, s, and
+    site_class if `site_term`)."""
     rings = inputs["ring"].astype(str).to_numpy()
+    types = not_roadside(inputs["site_class"]) if site_term else None
     model = build_model(inputs["effect"].to_numpy(), inputs[s_column].to_numpy(),
-                        inputs["zone_id"].to_numpy(), rings, rho_city, priors)  # fmt: skip
+                        inputs["zone_id"].to_numpy(), rings, rho_city, priors,
+                        types)  # fmt: skip
     with model:
         idata = pm.sample(draws=sampling.draws, tune=sampling.tune, chains=sampling.chains,
                           target_accept=sampling.target_accept, random_seed=sampling.seed,
@@ -160,7 +206,7 @@ def fit(
                           compute_convergence_checks=False)  # fmt: skip
     present = [r for r in RINGS if r in set(rings)]
     result = SpilloverFit(idata, inputs["monitor"].tolist(), present)
-    names = ["mu", "sigma_zone", "sigma_monitor", "u", "e"]
+    names = ["mu", "sigma_zone", "sigma_monitor", "u", "e"] + (["beta"] if site_term else [])
     summary = az.summary(idata, var_names=names, kind="diagnostics")
     result.diagnostics = {
         "divergences": int(idata.sample_stats["diverging"].sum()),
@@ -176,6 +222,7 @@ QUANTITIES = {
     "mu_outside": "outside (1-5 km), mean effect",
     "edge_minus_inside": "edge minus inside",
     "outside_minus_inside": "outside minus inside",
+    "background_minus_roadside": "not roadside minus roadside",
     "sigma_zone": "sd of what a zone's monitors share",
     "sigma_monitor": "sd of a monitor's own deviation",
 }
