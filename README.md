@@ -4,7 +4,7 @@
 
 **Did the UK's Clean Air Zones clean the air, and which design works best?**
 
-> 🚧 **Work in progress.** Data pipeline complete; all zones estimated and pooled, results under review before they are published here. Numbers below are checks of the method, not findings.
+> 🚧 **Work in progress.** All nine zones are estimated, pooled and checked for spillover; first results are in [RESULTS.md](RESULTS.md). Next: a scenario tool for cities still deciding.
 
 Since 2021, seven English cities have introduced charging Clean Air Zones (Class B, C or D) and four Scottish cities Low Emission Zones. Existing evaluations study one city at a time, each with its own method, so their results cannot be compared. This project estimates every zone with one pipeline, and will turn the results into a decision tool for cities still considering a zone.
 
@@ -29,6 +29,13 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 - `scripts/run_zones.py`, `scripts/pool_zones.py` and `scripts/spillover_fit.py` estimate every zone, pool them and check for spillover, storing every fit and its diagnostics in the database.
 
 ## Findings so far
+Full results, tables and figures: **[RESULTS.md](RESULTS.md)**. In brief (year 1 after charging, weather-normalised NO2, 95% intervals):
+- **No single zone has an effect distinguishable from zero.** Seven of nine estimates are reductions, but a single zone can only detect cuts of about 4 µg/m³ or more.
+- **Pooled across zones, the effects are small.** A zone charging only commercial vehicles: −0.3 µg/m³ [−2.5, +2.0]. A zone also charging private cars: −1.1 [−2.9, +0.7], about 4-5% of a typical level, with a 0.89 probability of being a reduction; "charges cars" cannot be separated from "Scottish".
+- **No sign that pollution moved to the zones' edges**, and no clear sign that roadside monitors fell more than background ones beyond what their higher levels explain.
+- **A naive before/after would overstate the effect about threefold** (median −15% against −5% over all weeks since charging) and finds "significant" changes at half or more of the places with no zone.
+
+### Checks of the method
 - **The data are right.** Annual means recomputed from our 10 million hourly values match the networks' published statistics exactly.
 - **The published Birmingham result is reproducible, and fragile.** Liu et al. (2023) used synthetic control. Repeated at the two of their sites in the national network, our estimates have the same sign but are 0.4-0.8 µg/m³ larger reductions (A4540, first 7 months: -1.29 vs -0.84). The robustness checks show:
   - the A4540 estimate hinges on one control site (-0.1 to -4.4 µg/m³ depending on the controls);
