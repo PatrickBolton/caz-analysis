@@ -1,6 +1,6 @@
 # Results: did the UK's Clean Air Zones clean the air?
 
-First results for all nine zones with a usable monitor inside, as of December 2026. The methods are summarised in the [README](README.md#methods-in-brief). Everything below was produced by the code in this repository. Each model was checked on simulated data and on control sites playing zones before it was run on the real zones.
+Results for all nine zones with a usable monitor inside, as of December 2026. The methods are summarised in the [README](README.md#methods-in-brief). Everything below was produced by the code in this repository. Each model was checked on simulated data and on control sites playing zones before it was run on the real zones.
 
 All values are weather-normalised weekly NO₂ in µg/m³; **negative means cleaner air**. Intervals are 95%: placebo intervals for single zones, posterior intervals for the pooled models.
 
@@ -245,7 +245,7 @@ In the main version, the roadside inside mean is −1.07 [−2.21, +0.06] (−3.
 - **The class comparison** is observational and confounded with country.
 - **Short post-periods** for the 2024 zones (82 weeks; no year 2).
 - **Weighting dependence** for Tyneside (flag M). Pooling shrinks it, but its own estimate should not be quoted without the plain synthetic control figure.
-- **Dates still to verify.** Some dates used only to interpret pre-period level shifts (Scottish grace periods, the start of Glasgow's bus phase) have not yet been checked against official sources. Charging start dates are verified.
+- **Dates.** Charging start dates are verified against official sources, as are the dates used to interpret pre-period level shifts (the Scottish grace periods from the end of May 2022; Glasgow's bus-only phase from 31 December 2018). Sources differ by one day on when the Scottish zones were introduced (30 or 31 May 2022), which does not matter for weekly data.
 
 ## 8. Reproducing these results
 

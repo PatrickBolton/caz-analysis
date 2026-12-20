@@ -4,32 +4,33 @@
 
 **Did the UK's Clean Air Zones clean the air, and which design works best?**
 
-> 🚧 **Work in progress.** All nine zones are estimated, pooled and checked for spillover; first results are in [RESULTS.md](RESULTS.md). **Try the dashboard: [caz-analysis.streamlit.app](https://caz-analysis.streamlit.app/)** - a map of the zones, each zone's estimate, the pooled class question and a scenario tool for cities still deciding (it can also run locally, see [Try the app](#try-the-app)).
+> **Status: complete (December 2026).** All nine zones with a usable monitor inside are estimated, pooled and checked for spillover; the results are in [RESULTS.md](RESULTS.md). **Try the dashboard: [caz-analysis.streamlit.app](https://caz-analysis.streamlit.app/)** - a map of the zones, each zone's estimate, the pooled class question and a scenario tool for cities still deciding (it can also run locally, see [Try the app](#try-the-app)).
 
 Since 2021, seven English cities have introduced charging Clean Air Zones (Class B, C or D) and four Scottish cities Low Emission Zones. Existing evaluations study one city at a time, each with its own method, so their results cannot be compared. This project estimates every zone with one pipeline, and turns the results into a [decision tool](https://caz-analysis.streamlit.app/) for cities still considering a zone.
 
 ![The 11 zones at the same scale, with the NO2 monitors in, at the edge of and around each](assets/zone_monitors.png)
 
-## Progress
+## Scope
 
 | Phase | Status |
 |---|---|
 | 0. Feasibility: monitors per zone, zone boundaries | ✅ |
 | 1. Data pipeline: PostGIS, 10 million hourly values, validated and cleaned | ✅ |
 | 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; method tested on simulated data with realistic noise ✅ and on real control sites ✅; all 9 zones ✅; code cross-checked ✅ | ✅ |
-| 3. Pooling across zones and Class C vs D ✅; spillover around zones ✅; both validated before the real fits; results under review | 🔄 |
+| 3. Pooling across zones and Class C vs D ✅; spillover around zones ✅; both validated before the real fits | ✅ |
 | 4. Results bundle ✅, scenario tool ✅, model service (FastAPI) ✅, dashboard (Streamlit) ✅, `docker compose up` ✅; [public dashboard](https://caz-analysis.streamlit.app/) ✅ | ✅ |
-| 5. AI assistant over the results | planned |
+| 5. Council monitoring data and an AI assistant over the results | not pursued; see [future work](#limitations-and-future-work) |
 
-## What works today
+## What is in the repository
 - `scripts/build_database.py` and `scripts/load_hourly.py` build the database and load the hourly data (resumable).
-- About 310 tests run in CI, including database tests against a throwaway Postgres and a build of the app image.
+- About 340 tests run in CI, including 25 database tests against a throwaway Postgres and a build of the app image.
 - `scripts/replicate_liu2023.py` and `scripts/robustness_liu2023.py` repeat a published study and stress-test the result.
 - `scripts/deweather_sites.py` weather-normalises every study monitor (2016-2025) and stores the series in the database.
 - `scripts/run_zones.py`, `scripts/pool_zones.py` and `scripts/spillover_fit.py` estimate every zone, pool them and check for spillover, storing every fit and its diagnostics in the database.
+- `scripts/naive_baseline.py` compares the causal estimates with what a naive before/after analysis would report.
 - `scripts/export_bundle.py` exports the results bundle; `caz.api` (FastAPI) and the Streamlit dashboard serve it.
 
-## Findings so far
+## Findings
 Full results, tables and figures: **[RESULTS.md](RESULTS.md)**. In brief (year 1 after charging, weather-normalised NO2, 95% intervals):
 - **No single zone has an effect distinguishable from zero.** Seven of nine estimates are reductions, but a single zone can only detect cuts of about 4 µg/m³ or more.
 - **Pooled across zones, the effects are small.** A zone charging only commercial vehicles: −0.3 µg/m³ [−2.5, +2.0]. A zone also charging private cars: −1.1 [−2.9, +0.7], about 4-5% of a typical level, with a 0.89 probability of being a reduction; "charges cars" cannot be separated from "Scottish".
@@ -42,12 +43,21 @@ Full results, tables and figures: **[RESULTS.md](RESULTS.md)**. In brief (year 1
   - the A4540 estimate hinges on one control site (-0.1 to -4.4 µg/m³ depending on the controls);
   - placebo sites with no zone show "effects" as large, so neither site's effect is significant;
   - one of the paper's control sites (Portsmouth) started its own zone during the study.
-- **Standard intervals are too narrow on real data.** They passed in simulation but excluded zero at 50-70% of placebo sites. Uncertainty will come from placebo tests instead.
+- **Standard intervals are too narrow on real data.** They passed in simulation but excluded zero at 50-70% of placebo sites. So the uncertainty comes from placebo tests instead.
 
-## Known limitations
+## Limitations and future work
+Limitations:
 - Most zones have only 1-3 monitors inside. Bath and Birmingham have none usable, so they are excluded; Bristol is the only English Class D zone analysed.
-- Councils' own monitors (diffusion tubes, monitors outside the national networks) are not yet included.
 - A single zone reliably detects only cuts of about 4 µg/m³ or more (calibration above); pooling narrows this but does not remove it.
+- In this sample, charging private cars goes with being in Scotland (all four Scottish zones charge cars; of the English zones only Bristol does), so the class difference may partly be a country difference.
+- The analysis uses the national monitoring networks only. Councils' own monitors and diffusion tubes are not included.
+- Control cities were chosen for having no charging zone, but several took other measures, recorded with their dates in `data/reference/control_cities.csv` (checked against council and government documents where they could be found). The largest is Greater Manchester's bus franchising (September 2023 to January 2025); if such measures cut NO2 in the control cities, the zone effects are underestimated. The leave-one-city-out checks (flag F) show which estimates rest on one control city.
+
+Natural next steps, deliberately left out of this project's scope:
+- **Council monitoring data.** Diffusion tubes are far more numerous than monitors, and many sit inside the zones. They are published only as tables in council reports (PDF/DOCX), so adding them means an extraction step (an LLM, checked against a hand-verified sample) and a monthly version of the method. This would add the most power, and could bring Bath and Birmingham into the analysis.
+- **More years.** Each year of data narrows the intervals, and shows whether the effects last as fleets modernise everywhere.
+- **An assistant over the results**, answering questions with tool calls to the model service and never stating a number it did not get from a tool, with an evaluation suite.
+- **Richer scenarios**, such as population exposure and the cost to drivers.
 
 ## Questions
 1. How much did each zone reduce NO2, after removing the effects of weather and national trends?
@@ -68,7 +78,6 @@ Full results, tables and figures: **[RESULTS.md](RESULTS.md)**. In brief (year 1
 - **Code cross-check.** On two zones, the plain and ridge-augmented synthetic control estimates are reproduced exactly by an independent package (pysyncon). A Bayesian version (CausalPy, PyMC) agrees at its posterior mode; its posterior mean differs by up to 0.3 µg/m³, as expected when most donor weights are zero.
 - **Pooling.** A Bayesian model (PyMC) combines the zones, each with its own calibrated uncertainty, and estimates whether zones that also charge cars do better. It was checked on simulated zones and on sets of control sites playing zones before being run on the real ones.
 - **Spillover.** Monitors up to 5 km outside each zone are estimated the same way, to see whether traffic, and pollution, moved to the zone's edge.
-- **Next.** An assistant that answers questions about the results using only numbers it gets from the model service (Phase 5).
 
 ## Try the app
 The dashboard is live at **https://caz-analysis.streamlit.app/** (it sleeps after 12 hours without visitors and takes about a minute to wake).
@@ -107,6 +116,11 @@ uv run --env-file .env python scripts/deweather_sites.py     # weather normalisa
 uv run python scripts/simulate_validation.py                 # simulation test of the method
 uv run --env-file .env python scripts/calibrate_placebos.py  # real-data calibration (~15 min)
 uv run --group crosscheck --env-file .env python scripts/cross_check.py  # vs pysyncon, CausalPy
+uv run --env-file .env python scripts/run_zones.py           # all zones (~10-20 min)
+uv run --env-file .env python scripts/pool_zones.py          # pooled across zones
+uv run --env-file .env python scripts/spillover_fit.py       # spillover around zones
+uv run --env-file .env python scripts/naive_baseline.py      # naive before/after comparison
+uv run --env-file .env python scripts/export_bundle.py       # results bundle for the app
 uv run --env-file .env pytest -m db       # database tests (throwaway caz_test database)
 docker compose down                       # stop (data kept in a Docker volume)
 ```
@@ -115,4 +129,4 @@ docker compose down                       # stop (data kept in a Docker volume)
 Code: MIT (see `LICENSE`). Data:
 - Air quality © Crown copyright (DEFRA), OGL v3.0; cite openair (Carslaw & Ropkins, 2012).
 - Weather: ERA5 (Copernicus Climate Change Service) via Open-Meteo (CC BY 4.0).
-- Zone boundaries: councils (Sheffield: OGL; Birmingham, Bradford, Portsmouth: no licence stated) and OpenStreetMap (© OpenStreetMap contributors, ODbL 1.0). `data/reference/zone_boundaries.geojson` is under the ODbL.
+- Zone boundaries: OpenStreetMap (© OpenStreetMap contributors, ODbL 1.0) for eight zones; Sheffield City Council (OGL v3.0); Bradford and Portsmouth from the councils' own maps, which state no licence (OpenStreetMap has neither zone). They are included only to make the analysis reproducible and will be removed at the council's request. `data/reference/zone_boundaries.geojson` is under the ODbL.

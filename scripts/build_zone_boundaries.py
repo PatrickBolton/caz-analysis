@@ -4,14 +4,15 @@ Run from the project root:
     uv run python scripts/build_zone_boundaries.py            # uses cached downloads
     uv run python scripts/build_zone_boundaries.py --refresh  # re-download
 
-Sources (see docs/DECISIONS.md, 2026-11-09 and 2026-11-19):
-- the council's own published boundary where one could be found: GIS files for
-  Birmingham, Bradford and Sheffield; for Portsmouth, the polygon behind the
-  official map on the council's Cleaner Air Portsmouth website (served by the
-  WP Google Maps plugin's public REST API);
-- otherwise OpenStreetMap (ODbL), via the OSM editing API (an element and all
-  its parts). OSM is cross-checked against the official file where both exist,
-  and the result is printed.
+Sources (see docs/DECISIONS.md, 2026-11-09, 2026-11-19 and 2026-12-20):
+- OpenStreetMap (ODbL), via the OSM editing API (an element and all its parts),
+  for every zone it covers;
+- the council's own boundary where OSM has none: Bradford's GIS file and, for
+  Portsmouth, the polygon behind the official map on the council's Cleaner Air
+  Portsmouth website (served by the WP Google Maps plugin's public REST API);
+- Sheffield's council file, published under the Open Government Licence.
+Birmingham's council file (no licence stated) is no longer published; it is kept
+as a cross-check of OSM's accuracy, with Sheffield's: the IoU is printed.
 """
 
 import argparse
@@ -62,13 +63,7 @@ def wp_map(url: str, page: str, polygon_name: str) -> dict:
 ARCGIS_QUERY = "/query?where=1%3D1&outFields=*&outSR=4326&f=geojson"
 SOURCES = {
     "bath": osm("way", 1146120795),
-    "birmingham": arcgis(
-        "https://maps.birmingham.gov.uk/server/rest/services/mybrummap/"
-        "mybrummap_Transportation/MapServer/27" + ARCGIS_QUERY,
-        "not stated",
-        "https://maps.birmingham.gov.uk/server/rest/services/mybrummap/"
-        "mybrummap_Transportation/MapServer/27",
-    ),
+    "birmingham": osm("way", 770591846),
     "bradford": arcgis(
         "https://gis.bradford.gov.uk/server/rest/services/Open_Data/"
         "Clean_Air_Zone_Boundary/MapServer/0" + ARCGIS_QUERY,
@@ -93,8 +88,20 @@ SOURCES = {
     "aberdeen": osm("relation", 17878642),
     "edinburgh": osm("relation", 17296491),
 }
-# OSM versions of zones that have an official source, to measure OSM's accuracy.
-OSM_CROSS_CHECKS = {"birmingham": osm("way", 770591846), "sheffield": osm("relation", 16389126)}
+# Pairs of council and OSM boundaries for the same zone, to measure OSM's accuracy.
+CROSS_CHECKS = {
+    "birmingham": (
+        arcgis(
+            "https://maps.birmingham.gov.uk/server/rest/services/mybrummap/"
+            "mybrummap_Transportation/MapServer/27" + ARCGIS_QUERY,
+            "not stated",
+            "https://maps.birmingham.gov.uk/server/rest/services/mybrummap/"
+            "mybrummap_Transportation/MapServer/27",
+        ),
+        osm("way", 770591846),
+    ),
+    "sheffield": (SOURCES["sheffield"], osm("relation", 16389126)),
+}
 
 
 def fetch_json(name: str, refresh: bool, **request) -> dict:
@@ -172,10 +179,9 @@ def main() -> None:
     print(f"\nWrote {OUT.relative_to(ROOT)} ({OUT.stat().st_size / 1024:.0f} KB)")
 
     print("\nOpenStreetMap vs council boundary (IoU = shared area / combined area; 1 = identical):")
-    official = {f["zone_id"]: f["geometry"] for f in features}
-    for zone_id, source in OSM_CROSS_CHECKS.items():
-        osm_geometry = build(f"{zone_id}_osm", source, args.refresh)
-        a, b = official[zone_id], osm_geometry
+    for zone_id, (council, osm_source) in CROSS_CHECKS.items():
+        a = build(f"{zone_id}_{council['kind']}", council, args.refresh)
+        b = build(f"{zone_id}_osm", osm_source, args.refresh)
         iou = area_km2(a.intersection(b)) / area_km2(a.union(b))
         print(f"  {zone_id:11s} council {area_km2(a):5.2f} km2, OSM {area_km2(b):5.2f} km2, "
               f"IoU {iou:.3f}")  # fmt: skip
