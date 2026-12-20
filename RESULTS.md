@@ -4,6 +4,8 @@ First results for all nine zones with a usable monitor inside, as of December 20
 
 All values are weather-normalised weekly NO₂ in µg/m³; **negative means cleaner air**. Intervals are 95%: placebo intervals for single zones, posterior intervals for the pooled models.
 
+The same results can be explored interactively, with a scenario tool for cities without a zone, in the [dashboard](https://caz-analysis.streamlit.app/).
+
 ## Summary
 
 - **Single zones.** None of the nine zones has a year-1 effect distinguishable from zero at the 5% level. The two largest reductions, Bristol (−2.3 µg/m³, p = 0.08) and Tyneside (−3.9, p = 0.12), are not significant, and Tyneside's depends on the weighting method.

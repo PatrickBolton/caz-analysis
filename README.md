@@ -4,9 +4,9 @@
 
 **Did the UK's Clean Air Zones clean the air, and which design works best?**
 
-> 🚧 **Work in progress.** All nine zones are estimated, pooled and checked for spillover; first results are in [RESULTS.md](RESULTS.md). A dashboard with a scenario tool for cities still deciding runs locally (see [Try the app](#try-the-app)); a public link is next.
+> 🚧 **Work in progress.** All nine zones are estimated, pooled and checked for spillover; first results are in [RESULTS.md](RESULTS.md). **Try the dashboard: [caz-analysis.streamlit.app](https://caz-analysis.streamlit.app/)** - a map of the zones, each zone's estimate, the pooled class question and a scenario tool for cities still deciding (it can also run locally, see [Try the app](#try-the-app)).
 
-Since 2021, seven English cities have introduced charging Clean Air Zones (Class B, C or D) and four Scottish cities Low Emission Zones. Existing evaluations study one city at a time, each with its own method, so their results cannot be compared. This project estimates every zone with one pipeline, and will turn the results into a decision tool for cities still considering a zone.
+Since 2021, seven English cities have introduced charging Clean Air Zones (Class B, C or D) and four Scottish cities Low Emission Zones. Existing evaluations study one city at a time, each with its own method, so their results cannot be compared. This project estimates every zone with one pipeline, and turns the results into a [decision tool](https://caz-analysis.streamlit.app/) for cities still considering a zone.
 
 ![The 11 zones at the same scale, with the NO2 monitors in, at the edge of and around each](assets/zone_monitors.png)
 
@@ -18,7 +18,7 @@ Since 2021, seven English cities have introduced charging Clean Air Zones (Class
 | 1. Data pipeline: PostGIS, 10 million hourly values, validated and cleaned | ✅ |
 | 2. Causal analysis: Birmingham replication ✅ and robustness ✅; weather normalisation of all 96 study monitors ✅; method tested on simulated data with realistic noise ✅ and on real control sites ✅; all 9 zones ✅; code cross-checked ✅ | ✅ |
 | 3. Pooling across zones and Class C vs D ✅; spillover around zones ✅; both validated before the real fits; results under review | 🔄 |
-| 4. Results bundle ✅, scenario tool ✅, model service (FastAPI) ✅, dashboard (Streamlit) ✅, `docker compose up` ✅; public link next | 🔄 |
+| 4. Results bundle ✅, scenario tool ✅, model service (FastAPI) ✅, dashboard (Streamlit) ✅, `docker compose up` ✅; [public dashboard](https://caz-analysis.streamlit.app/) ✅ | ✅ |
 | 5. AI assistant over the results | planned |
 
 ## What works today
@@ -68,10 +68,12 @@ Full results, tables and figures: **[RESULTS.md](RESULTS.md)**. In brief (year 1
 - **Code cross-check.** On two zones, the plain and ridge-augmented synthetic control estimates are reproduced exactly by an independent package (pysyncon). A Bayesian version (CausalPy, PyMC) agrees at its posterior mode; its posterior mean differs by up to 0.3 µg/m³, as expected when most donor weights are zero.
 - **Pooling.** A Bayesian model (PyMC) combines the zones, each with its own calibrated uncertainty, and estimates whether zones that also charge cars do better. It was checked on simulated zones and on sets of control sites playing zones before being run on the real ones.
 - **Spillover.** Monitors up to 5 km outside each zone are estimated the same way, to see whether traffic, and pollution, moved to the zone's edge.
-- **Next.** Review of the results, then the scenario tool.
+- **Next.** An assistant that answers questions about the results using only numbers it gets from the model service (Phase 5).
 
 ## Try the app
-The dashboard and the model service read a small results bundle committed in `data/bundle/` (exported from the database by `scripts/export_bundle.py`), so they need neither the database nor the raw data. Every number they show comes from the bundle, with its 95% interval.
+The dashboard is live at **https://caz-analysis.streamlit.app/** (it sleeps after 12 hours without visitors and takes about a minute to wake).
+
+The dashboard and the model service read a small results bundle committed in `data/bundle/` (exported from the database by `scripts/export_bundle.py`), so they need neither the database nor the raw data. Every number they show comes from the bundle, with its 95% interval. To run them yourself:
 
 ```bash
 docker compose up -d --wait --build dashboard api   # needs only Docker (and a .env, see below)
